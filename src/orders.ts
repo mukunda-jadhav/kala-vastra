@@ -1,0 +1,73 @@
+import { Router } from 'express';
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import { db, transaction } from './db.js';
+import { authenticate, admin } from './auth.js';
+import { HttpError, orderInput, totals, canTransition } from './domain.js';
+export const orders = Router();
+orders.use(authenticate);
+const statuses = z.enum(['PENDING','SHIPPED','DELIVERED','CANCELLED']);
+orders.post('/', async (req, res) => {
+  const input = orderInput.parse(req.body);
+  const key = z.string().min(8).max(100).parse(req.get('Idempotency-Key'));
+  const userId = req.user!.id;
+  const requestHash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
+  const result = await transaction(async tx => {
+    const existing = await tx.order.findUnique({ where: { userId_idempotencyKey: { userId, idempotencyKey: key } }, include: { items: true } });
+    if (existing) { if (existing.requestHash !== requestHash) throw new HttpError(409, 'Idempotency key already used for another request'); return { order: existing, reused: true }; }
+    const settings = await tx.storeSettings.findUnique({ where: { id: 'default' } });
+    if (!settings) throw new HttpError(503, 'Store settings must be configured');
+    const items = [];
+    for (const item of input.items) {
+      const variant = await tx.variant.findUnique({ where: { id: item.variantId }, include: { product: true } });
+      if (!variant?.active || !variant.product.active) throw new HttpError(409, 'Product unavailable');
+      const update = await tx.variant.updateMany({ where: { id: variant.id, stock: { gte: item.quantity }, active: true }, data: { stock: { decrement: item.quantity } } });
+      if (!update.count) throw new HttpError(409, `Insufficient stock for ${variant.sku}`);
+      items.push({ variantId: variant.id, title: variant.product.title, sku: variant.sku, size: variant.size, color: variant.color, unitPrice: variant.price, quantity: item.quantity });
+    }
+    const subtotal = items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+    let discount = 0; let couponId: string | undefined;
+    if (input.couponCode) {
+      const coupon = await tx.coupon.findUnique({ where: { code: input.couponCode } });
+      const now = new Date();
+      if (!coupon?.active || coupon.startsAt > now || coupon.expiresAt <= now || coupon.minimumSpend > subtotal || (coupon.maxUses !== null && coupon.usedCount >= coupon.maxUses)) throw new HttpError(400, 'Coupon unavailable');
+      discount = coupon.type === 'PERCENT' ? Math.floor(subtotal * coupon.value / 100) : coupon.value;
+      couponId = coupon.id;
+      await tx.coupon.update({ where: { id: coupon.id }, data: { usedCount: { increment: 1 } } });
+    }
+    const amount = totals(subtotal, discount, settings);
+    if(input.expectedTotal!==undefined&&input.expectedTotal!==amount.total)throw new HttpError(409,'Prices or delivery charges changed. Refresh your checkout total before ordering.');
+    if (amount.total > 2000000000) throw new HttpError(400, 'Order exceeds maximum value');
+    const order = await tx.order.create({ data: { userId, idempotencyKey: key, requestHash, ...amount, currency: settings.currency, shippingAddress: input.shippingAddress, paymentMethod: input.paymentMethod, couponId, items: { create: items } }, include: { items: true } });
+    return { order, reused: false };
+  });
+  res.status(result.reused ? 200 : 201).json(result.order);
+});
+orders.get('/', async (req, res) => {
+  const q = z.object({ page: z.coerce.number().int().min(1).max(10000).default(1), limit: z.coerce.number().int().min(1).max(100).default(20), status: statuses.optional() }).strict().parse(req.query);
+  const where = { userId: req.user!.role === 'ADMIN' ? undefined : req.user!.id, status: q.status };
+  const [data, total] = await Promise.all([db.order.findMany({ where, take: q.limit, skip: (q.page-1)*q.limit, orderBy: { createdAt: 'desc' }, include: { items: true } }), db.order.count({ where })]);
+  res.json({ data, total, page: q.page, limit: q.limit });
+});
+orders.get('/:id', async (req, res) => {
+  const order = await db.order.findFirst({ where: { id: String(req.params.id), userId: req.user!.role === 'ADMIN' ? undefined : req.user!.id }, include: { items: true } });
+  if (!order) throw new HttpError(404, 'Order not found'); res.json(order);
+});
+orders.patch('/:id/status', admin, async (req, res) => {
+  const input = z.object({ status: statuses, trackingNumber: z.string().trim().min(1).max(120).optional() }).strict().parse(req.body);
+  res.json(await transaction(async tx => {
+    const order = await tx.order.findUnique({ where: { id: String(req.params.id) }, include: { items: true } });
+    if (!order) throw new HttpError(404, 'Order not found');
+    if (!canTransition(order.status, input.status)) throw new HttpError(409, 'Invalid order status transition');
+    if (input.status === 'SHIPPED' && !input.trackingNumber) throw new HttpError(400, 'Tracking number required');
+    if (input.status === 'CANCELLED') {
+      for (const item of order.items) await tx.variant.update({ where: { id: item.variantId }, data: { stock: { increment: item.quantity } } });
+      if (order.couponId) await tx.coupon.update({ where: { id: order.couponId }, data: { usedCount: { decrement: 1 } } });
+    }
+    return tx.order.update({ where: { id: order.id }, data: input, include: { items: true } });
+  }));
+});
+orders.patch('/:id/payment', admin, async (req,res)=>{
+  z.object({collected:z.literal(true)}).strict().parse(req.body);
+  res.json(await transaction(async tx=>{const order=await tx.order.findUnique({where:{id:String(req.params.id)}});if(!order)throw new HttpError(404,'Order not found');if(order.status!=='DELIVERED'||order.paymentMethod!=='COD')throw new HttpError(409,'Record COD collection only after delivery');return tx.order.update({where:{id:order.id},data:{paymentStatus:'PAID'}});}));
+});

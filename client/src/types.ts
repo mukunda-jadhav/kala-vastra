@@ -1,0 +1,10 @@
+export type Variant = { id: string; sku: string; size: string; color: string; price: number; compareAtPrice: number | null; stock: number; active: boolean };
+export type Category = { id: string; name: string; slug: string; bannerUrl?: string; parentId?: string | null; _count?: { products: number } };
+export type Product = { id: string; slug: string; title: string; description: string; fabric: string; pattern: string; occasion: string; care?: string; modelSpecs?: string; images: string[]; categoryId: string; category: Category; active: boolean; variants: Variant[]; createdAt: string };
+export type CartLine = { product: Product; variant: Variant; quantity: number };
+export type User = { id: string; name: string; email: string; role: string; isGuest: boolean };
+export type Address = { name: string; email: string; phone: string; line1: string; line2: string; city: string; region: string; postalCode: string; country: string };
+export type Order = { id: string; userId: string; status: string; paymentStatus: string; paymentMethod: string; currency: string; subtotal: number; discount: number; shipping: number; tax: number; total: number; createdAt: string; trackingNumber?: string; shippingAddress: Address; items: { id: string; title: string; sku: string; color: string; size: string; unitPrice: number; quantity: number }[] };
+export type Settings = { id: string; storeName: string; currency: string; taxBasisPoints: number; shippingFee: number; freeShippingThreshold: number; announcement: string; supportEmail: string; instagramUrl: string; shippingPolicy: string; returnsPolicy: string; privacyPolicy: string };
+export type Review = { id: string; rating: number; text: string; images: string[]; user: { name: string }; product?: { title: string }; createdAt: string };
+export type Coupon = { id: string; code: string; type: 'PERCENT'|'FLAT'; value: number; minimumSpend: number; startsAt: string; expiresAt: string; maxUses: number | null; usedCount: number; active: boolean };

@@ -1,0 +1,13 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: boutique
+      POSTGRES_PASSWORD: boutique
+      POSTGRES_DB: boutique
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - boutique_data:/var/lib/postgresql/data
+volumes:
+  boutique_data:
