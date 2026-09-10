@@ -12,13 +12,14 @@ import { HttpError } from './domain.js';
 import { db } from './db.js';
 import path from 'node:path';
 import { management, storefront } from './management.js';
-import { media, uploadDir } from './media.js';
+import { media, uploadDir, storedImages } from './media.js';
 import { invoices } from './invoice.js';
 validateSecret();
 const app = express();
+if(process.env.RENDER) app.set('trust proxy',1);
 app.use(helmet({ contentSecurityPolicy: { directives: { 'img-src': ["'self'", 'data:', 'https:'], 'style-src': ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'], 'font-src': ["'self'", 'https://fonts.gstatic.com'], 'script-src': ["'self'"] } } }), cors({ origin: process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000' }));
 app.use('/api', express.json({ limit: '9mb' }), rateLimit({ windowMs: 60000, limit: 240 }));
-app.use('/uploads', express.static(uploadDir));
+app.use('/uploads', storedImages, express.static(uploadDir));
 app.get('/health', async (_req, res) => { await db.$queryRaw`SELECT 1`; res.json({ status: 'ok' }); });
 app.use('/api/auth', auth);
 app.use('/api/admin', management);
@@ -45,7 +46,7 @@ const errors: ErrorRequestHandler = (err, _req, res, _next) => {
   res.status(500).json({ error: 'Internal server error' });
 };
 app.use(errors);
-const server = app.listen(Number(process.env.PORT ?? 4000), '127.0.0.1', () => console.log('Boutique ready at http://localhost:4000'));
+const server = app.listen(Number(process.env.PORT ?? 4000), process.env.RENDER ? '0.0.0.0' : '127.0.0.1', () => console.log('Kala Vastra server ready'));
 // Keep the local app alive until an explicit shutdown, including desktop launchers.
 const keepAlive = setInterval(() => {}, 30000);
 for (const signal of ['SIGINT','SIGTERM']) process.on(signal, () => { clearInterval(keepAlive); server.close(() => { void db.$disconnect().then(() => process.exit(0)); }); });

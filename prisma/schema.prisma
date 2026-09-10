@@ -212,3 +212,9 @@ model Subscriber {
   email String @unique
   createdAt DateTime @default(now())
 }
+
+model UploadedImage {
+  id String @id
+  content Bytes
+  createdAt DateTime @default(now())
+}

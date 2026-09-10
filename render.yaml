@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: kala-vastra
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci --include=dev && npm run db:generate && npm run typecheck:ui && npm run build
+    startCommand: npm run db:deploy && node prisma/seed-store.mjs && npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 22.22.0
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: kala-vastra-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_PASSWORD
+        generateValue: true
+      - key: ADMIN_EMAIL
+        value: owner@kalavastra.local
+databases:
+  - name: kala-vastra-db
+    plan: free
+    region: singapore
+    databaseName: kala_vastra
+    user: kala_vastra
+    ipAllowList: []
