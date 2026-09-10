@@ -175,7 +175,7 @@ model Coupon {
 model StoreSettings {
   id                    String @id @default("default")
   currency              String @default("INR")
-  taxBasisPoints        Int    @default(0)
+  taxBasisPoints        Int    @default(1800)
   shippingFee           Int    @default(9900)
   freeShippingThreshold Int    @default(500000)
   storeName             String @default("Kala Vastra — The Fashion House")

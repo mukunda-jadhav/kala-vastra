@@ -59,7 +59,7 @@ storefront.post('/quote', async (req,res) => {
   for (const [id,quantity] of quantities) { const v = variants.find(v => v.id === id); if (!v || v.stock < quantity || quantity > 20) throw new HttpError(409,'An item is no longer available in the requested quantity'); subtotal += v.price*quantity; }
   let discount = 0;
   if (input.couponCode) { const c = await db.coupon.findUnique({ where: { code: input.couponCode } }); const now = new Date(); if (!c?.active || c.startsAt > now || c.expiresAt <= now || c.minimumSpend > subtotal || (c.maxUses !== null && c.usedCount >= c.maxUses)) throw new HttpError(400,'This code is unavailable or the minimum spend has not been met'); discount = c.type === 'PERCENT' ? Math.floor(subtotal*c.value/100) : c.value; }
-  res.json({ ...totals(subtotal,discount,settings), currency: settings.currency });
+  res.json({ ...totals(subtotal,discount,settings), currency: settings.currency, taxBasisPoints: settings.taxBasisPoints });
 });
 storefront.get('/reviews', async (_req,res) => res.json(await db.review.findMany({ take: 12, orderBy: { createdAt: 'desc' }, include: { user: { select: { name: true } }, product: { select: { title: true } } } })));
 storefront.get('/products/:id/reviews', async (req,res) => res.json(await db.review.findMany({ where: { productId: String(req.params.id) }, orderBy: { createdAt: 'desc' }, include: { user: { select: { name: true } } } })));

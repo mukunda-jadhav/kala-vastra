@@ -17,3 +17,8 @@ test('orders reject duplicate variants and customer supplied prices', () => {
   assert.equal(orderInput.safeParse({ items: [{ variantId: 'v', quantity: 1 }, { variantId: 'v', quantity: 1 }], shippingAddress: address }).success, false);
   assert.equal(orderInput.safeParse({ items: [{ variantId: 'v', quantity: 1, price: 1 }], shippingAddress: address }).success, false);
 });
+
+test('18 percent GST adds once to product subtotal and excludes shipping', () => {
+ assert.deepEqual(totals(100000, 0, {shippingFee:9900,freeShippingThreshold:350000,taxBasisPoints:1800}), {subtotal:100000,discount:0,shipping:9900,tax:18000,total:127900});
+ assert.equal(totals(9999,0,{shippingFee:0,freeShippingThreshold:0,taxBasisPoints:1800}).tax,1800);
+});
