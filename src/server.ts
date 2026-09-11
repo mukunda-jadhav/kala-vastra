@@ -39,6 +39,11 @@ app.use('/api/orders', invoices);
 app.use('/api', storefront);
 app.use('/api/products', products);
 app.use('/api/orders', orders);
+// Render hosts the API; customer and admin pages live on Netlify.
+if (process.env.RENDER) app.use((req, res, next) => {
+  if (!['GET', 'HEAD'].includes(req.method) || /^\/(api|uploads|health|healthz)(\/|$)/i.test(req.path)) return next();
+  res.redirect(302, `https://kala-vastra.netlify.app${req.originalUrl}`);
+});
 app.use(express.static(path.resolve('dist/client')));
 app.get('/{*path}', (req,res,next) => { if (req.path.startsWith('/api/') || path.extname(req.path)) return next(); res.sendFile(path.resolve('dist/client/index.html')); });
 app.use((_req, res) => { res.status(404).json({ error: 'Route not found' }); });
