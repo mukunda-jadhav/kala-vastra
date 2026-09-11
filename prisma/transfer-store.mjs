@@ -17,7 +17,7 @@ const canonical = value => {
 };
 const digest = rows => createHash('sha256').update(JSON.stringify(canonical(rows))).digest('hex');
 
-export async function transfer(source, target) {
+export async function transfer(source, target, receiptId) {
   // Snapshot all related records consistently. The source must remain read-only
   // until the destination has been verified and the backend has switched over.
   const snapshot = await source.$transaction(async tx => {
@@ -44,12 +44,15 @@ export async function transfer(source, target) {
       const copied = await tx[model].findMany({ orderBy: { id: 'asc' } });
       if (digest(copied) !== digest(snapshot[model])) throw new Error(`Verification failed: ${model}`);
     }
+    if (receiptId) await tx.$executeRaw`INSERT INTO "_KalaVastraTransfer" (id) VALUES (${receiptId})`;
   }, { timeout: 300000 });
   return Object.fromEntries(models.map(model => [model, snapshot[model].length]));
 }
 
 if (process.argv[1]?.replaceAll('\\', '/').endsWith('/transfer-store.mjs')) {
-  if (process.env.CONFIRM_SOURCE_READ_ONLY !== 'true' || !process.env.LEGACY_DATABASE_URL || !process.env.DATABASE_URL) {
+  if (!process.env.LEGACY_DATABASE_URL) {
+    console.log('No database transfer configured.');
+  } else if (process.env.CONFIRM_SOURCE_READ_ONLY !== 'true' || !process.env.DATABASE_URL) {
     console.error('Set source and destination connections and confirm source maintenance first.');
     process.exitCode = 1;
   } else if (new URL(process.env.LEGACY_DATABASE_URL).hostname === new URL(process.env.DATABASE_URL).hostname) {
@@ -58,7 +61,14 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/transfer-store.mjs')) {
   } else {
     const source = new PrismaClient({ datasources: { db: { url: process.env.LEGACY_DATABASE_URL } } });
     const target = new PrismaClient();
-    try { console.log('Verified transferred rows:', await transfer(source, target)); }
+    try {
+      const oldUrl = new URL(process.env.LEGACY_DATABASE_URL);
+      const receiptId = createHash('sha256').update(oldUrl.hostname + oldUrl.pathname).digest('hex');
+      await target.$executeRaw`CREATE TABLE IF NOT EXISTS "_KalaVastraTransfer" (id TEXT PRIMARY KEY, completed_at TIMESTAMPTZ NOT NULL DEFAULT now())`;
+      const completed = await target.$queryRaw`SELECT id FROM "_KalaVastraTransfer" WHERE id = ${receiptId}`;
+      if (completed.length) console.log('Previously verified transfer; continuing startup.');
+      else console.log('Verified transferred rows:', await transfer(source, target, receiptId));
+    }
     catch { console.error('Transfer failed; destination transaction rolled back. Source remains unchanged.'); process.exitCode = 1; }
     finally { await Promise.all([source.$disconnect(), target.$disconnect()]); }
   }
