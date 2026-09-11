@@ -16,6 +16,8 @@ storedImages.get('/:name',async(req,res,next)=>{
   if(!/^[a-f0-9-]+\.webp$/.test(String(req.params.name)))return next();
   const image=await db.uploadedImage.findUnique({where:{id:String(req.params.name).replace(/\.webp$/,'')}});
   if(!image)return next();
+  if(image.url)return res.redirect(302,image.url);
+  if(!image.content)return next();
   res.setHeader('Content-Type','image/webp');res.setHeader('Cache-Control','public, max-age=604800, immutable');res.send(Buffer.from(image.content));
 });
 media.post('/', authenticate, rateLimit({ windowMs: 60000, limit: 15 }), async (req,res) => {

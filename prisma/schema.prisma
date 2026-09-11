@@ -215,6 +215,7 @@ model Subscriber {
 
 model UploadedImage {
   id String @id
-  content Bytes
+  content Bytes?
+  url String?
   createdAt DateTime @default(now())
 }
