@@ -22,7 +22,7 @@ media.post('/', authenticate, rateLimit({ windowMs: 60000, limit: 15 }), async (
   const { image } = z.object({ image: z.string().max(8000000).regex(/^data:image\/(jpeg|png|webp);base64,/) }).parse(req.body);
   const bytes = Buffer.from(image.split(',')[1], 'base64');
   let converted:Buffer;try{converted = await sharp(bytes, { limitInputPixels: 25000000 }).rotate().resize({ width: 1600, height: 2000, fit: 'inside', withoutEnlargement: true }).webp({ quality: 85 }).toBuffer();}catch{throw new HttpError(400,'Choose a valid JPEG, PNG or WebP image up to 25 megapixels');}
-  if (process.env.CLOUDINARY_URL) { const result = await cloudinary.uploader.upload(`data:image/webp;base64,${converted.toString('base64')}`, { folder: 'atelier-rose', resource_type: 'image' }); res.json({ url: result.secure_url }); }
+  if (process.env.CLOUDINARY_URL) { const result = await cloudinary.uploader.upload(`data:image/webp;base64,${converted.toString('base64')}`, { folder: 'kala-vastra', resource_type: 'image' }); res.json({ url: result.secure_url }); }
   else if(process.env.RENDER){const id=randomUUID();await db.uploadedImage.create({data:{id,content:new Uint8Array(converted)}});res.json({url:`/uploads/${id}.webp`});}
   else { await mkdir(uploadDir,{ recursive: true }); const name = `${randomUUID()}.webp`; await writeFile(path.join(uploadDir,name),converted); res.json({ url: `/uploads/${name}` }); }
 });

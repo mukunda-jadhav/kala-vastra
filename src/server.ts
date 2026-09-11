@@ -19,6 +19,15 @@ const app = express();
 if(process.env.RENDER) app.set('trust proxy',1);
 app.use(helmet({ contentSecurityPolicy: { directives: { 'img-src': ["'self'", 'data:', 'https:'], 'style-src': ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'], 'font-src': ["'self'", 'https://fonts.gstatic.com'], 'script-src': ["'self'"] } } }), cors({ origin: process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000' }));
 app.use('/api', express.json({ limit: '9mb' }), rateLimit({ windowMs: 60000, limit: 240 }));
+// Enable on the source deployment before transferring the database.
+app.use('/api', (req, res, next) => {
+  if (process.env.MAINTENANCE_MODE === 'true' && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    res.setHeader('Retry-After', '300');
+    res.status(503).json({ error: 'The shop is being updated. Please try again shortly.' });
+    return;
+  }
+  next();
+});
 app.use('/uploads', storedImages, express.static(uploadDir));
 // Liveness checks do not wake a sleeping database or consume its compute quota.
 app.get('/healthz', (_req, res) => { res.status(200).send('OK'); });
