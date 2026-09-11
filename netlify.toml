@@ -1,0 +1,30 @@
+[build]
+  command = "npm run typecheck:ui && npx vite build"
+  publish = "dist/client"
+
+[build.environment]
+  NODE_VERSION = "22.22.0"
+
+[[redirects]]
+  from = "/api/*"
+  to = "https://kala-vastra.onrender.com/api/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/uploads/*"
+  to = "https://kala-vastra.onrender.com/uploads/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Frame-Options = "DENY"

@@ -20,6 +20,8 @@ if(process.env.RENDER) app.set('trust proxy',1);
 app.use(helmet({ contentSecurityPolicy: { directives: { 'img-src': ["'self'", 'data:', 'https:'], 'style-src': ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'], 'font-src': ["'self'", 'https://fonts.gstatic.com'], 'script-src': ["'self'"] } } }), cors({ origin: process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000' }));
 app.use('/api', express.json({ limit: '9mb' }), rateLimit({ windowMs: 60000, limit: 240 }));
 app.use('/uploads', storedImages, express.static(uploadDir));
+// Liveness checks do not wake a sleeping database or consume its compute quota.
+app.get('/healthz', (_req, res) => { res.status(200).send('OK'); });
 app.get('/health', async (_req, res) => { await db.$queryRaw`SELECT 1`; res.json({ status: 'ok' }); });
 app.use('/api/auth', auth);
 app.use('/api/admin', management);
