@@ -5,13 +5,17 @@ services:
     plan: free
     region: singapore
     buildCommand: npm ci --include=dev && npm run db:generate && npm run typecheck:ui && npm run build
-    startCommand: node prisma/deploy-schema.mjs && node prisma/transfer-store.mjs && node prisma/transfer-media.mjs && node prisma/seed-store.mjs && npm start
+    startCommand: node prisma/deploy-schema.mjs && node prisma/seed-store.mjs && npm start
     healthCheckPath: /health
     envVars:
       - key: NODE_VERSION
         value: 22.22.0
       - key: NODE_ENV
         value: production
+      - key: MAINTENANCE_MODE
+        value: "false"
+      - key: RUN_MEDIA_MIGRATION
+        value: "false"
       - key: DATABASE_URL
         sync: false
       - key: JWT_SECRET
