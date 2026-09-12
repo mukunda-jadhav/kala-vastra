@@ -53,10 +53,12 @@ orders.get('/:id', async (req, res) => {
   const order = await db.order.findFirst({ where: { id: String(req.params.id), userId: req.user!.role === 'ADMIN' ? undefined : req.user!.id }, include: { items: true } });
   if (!order) throw new HttpError(404, 'Order not found'); res.json(order);
 });
-orders.patch('/:id/status', admin, async (req, res) => {
+orders.patch('/:id/status', async (req, res) => {
   const input = z.object({ status: statuses, trackingNumber: z.string().trim().min(1).max(120).optional() }).strict().parse(req.body);
+  const isAdmin = req.user!.role === 'ADMIN';
+  if (!isAdmin && (input.status !== 'CANCELLED' || input.trackingNumber !== undefined)) throw new HttpError(403, 'Customers can only cancel their own pending orders');
   res.json(await transaction(async tx => {
-    const order = await tx.order.findUnique({ where: { id: String(req.params.id) }, include: { items: true } });
+    const order = await tx.order.findFirst({ where: { id: String(req.params.id), userId: isAdmin ? undefined : req.user!.id }, include: { items: true } });
     if (!order) throw new HttpError(404, 'Order not found');
     if (!canTransition(order.status, input.status)) throw new HttpError(409, 'Invalid order status transition');
     if (input.status === 'SHIPPED' && !input.trackingNumber) throw new HttpError(400, 'Tracking number required');

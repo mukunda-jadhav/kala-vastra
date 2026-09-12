@@ -35,15 +35,22 @@ try{
  await call('/orders',{token,method:'POST',body:{...body,shippingAddress:{...shippingAddress,city:'Mumbai'}},key:`race-${suffix}-${successIndex+1}`,status:409});
  const guest=await call('/auth/guest',{method:'POST',status:201});const me=await call('/auth/me',{token:guest.token});userIds.push(me.id);
  await call(`/orders/${order.id}`,{token:guest.token,status:404});
- await call(`/orders/${order.id}/status`,{token:admin.token,method:'PATCH',body:{status:'CANCELLED'}});
+ await call(`/orders/${order.id}/status`,{token:guest.token,method:'PATCH',body:{status:'CANCELLED'},status:404});
+ await call(`/orders/${order.id}/status`,{token,method:'PATCH',body:{status:'SHIPPED',trackingNumber:'NOT-ALLOWED'},status:403});
+ await call(`/orders/${order.id}/status`,{token,method:'PATCH',body:{status:'CANCELLED',trackingNumber:'NOT-ALLOWED'},status:403});
+ await call(`/orders/${order.id}/status`,{token,method:'PATCH',body:{status:'CANCELLED'}});
+ await call(`/orders/${order.id}/status`,{token,method:'PATCH',body:{status:'CANCELLED'},status:409});
+
  assert.equal((await call(`/products/${p.id}`)).variants[0].stock,1);
  await call(`/orders/${order.id}/status`,{token:admin.token,method:'PATCH',body:{status:'CANCELLED'},status:409});
  const second=await call('/orders',{token,method:'POST',body,key:`second-${suffix}`,status:201});
  await call(`/orders/${second.id}/status`,{token:admin.token,method:'PATCH',body:{status:'SHIPPED'},status:400});
  await call(`/orders/${second.id}/status`,{token:admin.token,method:'PATCH',body:{status:'SHIPPED',trackingNumber:`TEST-${suffix}`}});
  await call(`/orders/${second.id}/status`,{token:admin.token,method:'PATCH',body:{status:'CANCELLED'},status:409});
+ await call(`/orders/${second.id}/status`,{token,method:'PATCH',body:{status:'CANCELLED'},status:409});
  await call(`/orders/${second.id}`,{token:admin.token,method:'DELETE',body:{confirm:true},status:409});
  await call(`/orders/${second.id}/status`,{token:admin.token,method:'PATCH',body:{status:'DELIVERED'}});
+ await call(`/orders/${second.id}/status`,{token,method:'PATCH',body:{status:'CANCELLED'},status:409});
  await call(`/orders/${second.id}/payment`,{token:admin.token,method:'PATCH',body:{collected:true}});
  await call(`/products/${p.id}/reviews`,{token,method:'POST',body:{rating:5,text:'Integration test verified review',images:[]},status:201});
  assert.equal((await call(`/products/${p.id}/reviews`))[0].user.name,'Integration Test Customer');
