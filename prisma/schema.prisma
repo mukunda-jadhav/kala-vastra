@@ -179,7 +179,7 @@ model StoreSettings {
   shippingFee           Int    @default(9900)
   freeShippingThreshold Int    @default(500000)
   storeName             String @default("Kala Vastra — The Fashion House")
-  announcement          String @default("A little something for you. 10% off with HELLO10")
+  announcement          String @default("Thoughtful pieces. Beautifully you.")
   supportEmail          String @default("hello@example.com")
   instagramUrl          String @default("")
   shippingPolicy        String @default("Orders are packed in 1–2 business days. Standard delivery takes 3–7 business days within India.")

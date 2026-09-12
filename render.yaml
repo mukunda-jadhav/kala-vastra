@@ -23,7 +23,7 @@ services:
       - key: ADMIN_PASSWORD
         generateValue: true
       - key: ADMIN_EMAIL
-        value: owner@kalavastra.local
+        value: mukundjadhav1907@gmail.com
 databases:
   - name: kala-vastra-db
     plan: free
