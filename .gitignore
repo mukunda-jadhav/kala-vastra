@@ -6,3 +6,5 @@ dist/
 ADMIN-LOGIN.txt
 *.log
 coverage/
+*firebase-adminsdk*.json
+*.service-account.json

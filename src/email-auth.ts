@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
+import { firebaseEmail, firebaseSelected } from './firebase-auth.js';
 import { db } from './db.js';
 import { HttpError } from './domain.js';
 export const emailEnabled=()=>process.env.EMAIL_AUTH_ENABLED==='true';
@@ -26,6 +27,13 @@ async function deliver(to:string,kind:'verify'|'reset',token:string){
 export async function sendAccountEmail(email:string,kind:'verify'|'reset'){
  const user=await db.user.findUnique({where:{email}});
  if(!user?.active||user.isGuest||user.role!=='CUSTOMER'||(kind==='verify'&&user.emailVerifiedAt))return;
+ if(user.firebaseUid || firebaseSelected()){
+  const now=new Date();
+  const claimed=await db.user.updateMany({where:{id:user.id,OR:[{emailSentAt:null},{emailSentAt:{lt:new Date(Date.now()-60000)}}]},data:{emailSentAt:now}});
+  if(!claimed.count)return;
+  try{await firebaseEmail(user,kind);}catch(e){await db.user.updateMany({where:{id:user.id,emailSentAt:now},data:{emailSentAt:null}});throw e;}
+  return;
+ }
  const token=randomBytes(32).toString('hex'),tokenHash=hash(token),now=new Date();
  const data=kind==='verify'?{verifyTokenHash:tokenHash,verifyExpiresAt:new Date(Date.now()+86400000)}:{resetTokenHash:tokenHash,resetExpiresAt:new Date(Date.now()+1800000)};
  const claimed=await db.user.updateMany({where:{id:user.id,OR:[{emailSentAt:null},{emailSentAt:{lt:new Date(Date.now()-60000)}}]},data:{...data,emailSentAt:now}});
@@ -49,14 +57,14 @@ emailAuth.post('/forgot-password',async(req,res)=>{
 });
 emailAuth.post('/verify-email',async(req,res)=>{
  const {token}=z.object({token:tokenInput}).strict().parse(req.body);
- const result=await db.user.updateMany({where:{verifyTokenHash:hash(token),verifyExpiresAt:{gt:new Date()},active:true,role:'CUSTOMER',isGuest:false},data:{emailVerifiedAt:new Date(),verifyTokenHash:null,verifyExpiresAt:null}});
+ const result=await db.user.updateMany({where:{firebaseUid:null,verifyTokenHash:hash(token),verifyExpiresAt:{gt:new Date()},active:true,role:'CUSTOMER',isGuest:false},data:{emailVerifiedAt:new Date(),verifyTokenHash:null,verifyExpiresAt:null}});
  if(!result.count)throw new HttpError(400,'This verification link is invalid or expired. Request a new email.');
  res.json({message:'Email verified. You can now place orders.'});
 });
 emailAuth.post('/reset-password',async(req,res)=>{
  const {token,password}=z.object({token:tokenInput,password:passwordInput}).strict().parse(req.body);
  const passwordHash=await bcrypt.hash(password,12);
- const result=await db.user.updateMany({where:{resetTokenHash:hash(token),resetExpiresAt:{gt:new Date()},active:true,role:'CUSTOMER',isGuest:false},data:{passwordHash,authVersion:{increment:1},resetTokenHash:null,resetExpiresAt:null}});
+ const result=await db.user.updateMany({where:{firebaseUid:null,resetTokenHash:hash(token),resetExpiresAt:{gt:new Date()},active:true,role:'CUSTOMER',isGuest:false},data:{passwordHash,authVersion:{increment:1},resetTokenHash:null,resetExpiresAt:null}});
  if(!result.count)throw new HttpError(400,'This reset link is invalid or expired. Request a new email.');
  res.json({message:'Password updated. Please sign in with your new password.'});
 });

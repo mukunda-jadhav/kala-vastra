@@ -5,6 +5,7 @@ import { randomUUID, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { rateLimit } from 'express-rate-limit';
 import { emailAuth, emailEnabled, sendAccountEmail } from './email-auth.js';
+import { firebaseSelected, firebaseSignIn, syncFirebaseSession } from './firebase-auth.js';
 import { db } from './db.js';
 import { HttpError } from './domain.js';
 declare global { namespace Express { interface Request { user?: { id: string; role: string } } } }
@@ -15,6 +16,7 @@ export const authenticate: RequestHandler = async (req, _res, next) => {
   if (typeof payload === 'string' || !payload.sub) throw new HttpError(401, 'Invalid token');
   const user = await db.user.findUnique({ where: { id: payload.sub } });
   if (!user?.active || (payload.version ?? 0) !== user.authVersion) throw new HttpError(401, 'Account unavailable');
+  if(user.firebaseUid)await syncFirebaseSession(user,payload.firebaseSession);
   req.user = { id: user.id, role: user.role }; next();
 };
 export const admin: RequestHandler = (req, _res, next) => { if (req.user?.role !== 'ADMIN') throw new HttpError(403, 'Admin access required'); next(); };
@@ -22,7 +24,7 @@ export const auth = Router();
 auth.get('/me', authenticate, async (req, res) => { res.json(await db.user.findUnique({ where: { id: req.user!.id }, select: { id: true, email: true, name: true, role: true, isGuest: true, emailVerifiedAt: true } })); });
 auth.use(rateLimit({ windowMs: 15 * 60 * 1000, limit: 20 }));
 auth.use(emailAuth);
-export const tokenFor = (id: string, version = 0) => jwt.sign({version}, secret(), { subject: id, expiresIn: '12h', algorithm: 'HS256', issuer: 'boutique-api', audience: 'boutique-store' });
+export const tokenFor = (id: string, version = 0, firebaseSession?:string) => jwt.sign({version,...(firebaseSession?{firebaseSession}:{})}, secret(), { subject: id, expiresIn: '12h', algorithm: 'HS256', issuer: 'boutique-api', audience: 'boutique-store' });
 auth.post('/guest', async (_req, res) => {
   const user = await db.user.create({ data: { email: `guest-${randomUUID()}@guest.invalid`, name: 'Guest', isGuest: true, passwordHash: await bcrypt.hash(randomBytes(32).toString('hex'), 12) } });
   res.status(201).json({ token: tokenFor(user.id) });
@@ -37,7 +39,12 @@ auth.post('/register', async (req, res) => {
 auth.post('/login', async (req, res) => {
   const input = credentials.parse(req.body);
   const user = await db.user.findUnique({ where: { email: input.email } });
-  if (!user?.active || !(await bcrypt.compare(input.password, user.passwordHash))) throw new HttpError(401, 'Invalid credentials');
+  if(!user?.active)throw new HttpError(401,'Invalid credentials');
+  if(user.role==='CUSTOMER'&&!user.isGuest&&(user.firebaseUid || (emailEnabled()&&firebaseSelected()))){
+    const firebaseSession=await firebaseSignIn(user,input.password);
+    res.json({token:tokenFor(user.id,user.authVersion,firebaseSession)});return;
+  }
+  if(!(await bcrypt.compare(input.password,user.passwordHash)))throw new HttpError(401,'Invalid credentials');
   res.json({ token: tokenFor(user.id,user.authVersion) });
 });
 export const validateSecret = secret;
