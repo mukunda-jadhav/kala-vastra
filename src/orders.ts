@@ -67,6 +67,21 @@ orders.patch('/:id/status', admin, async (req, res) => {
     return tx.order.update({ where: { id: order.id }, data: input, include: { items: true } });
   }));
 });
+orders.delete('/:id', admin, async (req, res) => {
+  z.object({ confirm: z.literal(true) }).strict().parse(req.body);
+  await transaction(async tx => {
+    const order = await tx.order.findUnique({ where: { id: String(req.params.id) }, include: { items: true } });
+    if (!order) throw new HttpError(404, 'Order not found');
+    if (order.status !== 'PENDING' && order.status !== 'DELIVERED') throw new HttpError(409, 'Only pending or delivered orders can be deleted');
+    if (order.status === 'PENDING') {
+      for (const item of order.items) await tx.variant.update({ where: { id: item.variantId }, data: { stock: { increment: item.quantity } } });
+    }
+    if (order.couponId) await tx.coupon.updateMany({ where: { id: order.couponId, usedCount: { gt: 0 } }, data: { usedCount: { decrement: 1 } } });
+    await tx.orderItem.deleteMany({ where: { orderId: order.id } });
+    await tx.order.delete({ where: { id: order.id } });
+  });
+  res.status(204).end();
+});
 orders.patch('/:id/payment', admin, async (req,res)=>{
   z.object({collected:z.literal(true)}).strict().parse(req.body);
   res.json(await transaction(async tx=>{const order=await tx.order.findUnique({where:{id:String(req.params.id)}});if(!order)throw new HttpError(404,'Order not found');if(order.status!=='DELIVERED'||order.paymentMethod!=='COD')throw new HttpError(409,'Record COD collection only after delivery');return tx.order.update({where:{id:order.id},data:{paymentStatus:'PAID'}});}));
