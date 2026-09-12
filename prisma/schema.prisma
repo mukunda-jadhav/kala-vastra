@@ -33,6 +33,13 @@ enum CouponType {
 model User {
   id           String   @id @default(cuid())
   email        String   @unique
+  emailVerifiedAt DateTime?
+  authVersion Int @default(0)
+  verifyTokenHash String? @unique
+  verifyExpiresAt DateTime?
+  resetTokenHash String? @unique
+  resetExpiresAt DateTime?
+  emailSentAt DateTime?
   passwordHash String
   name         String
   role         Role     @default(CUSTOMER)

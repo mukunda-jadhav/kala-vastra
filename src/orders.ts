@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { emailEnabled } from './email-auth.js';
 import { db, transaction } from './db.js';
 import { authenticate, admin } from './auth.js';
 import { HttpError, orderInput, totals, canTransition } from './domain.js';
@@ -11,6 +12,11 @@ orders.post('/', async (req, res) => {
   const input = orderInput.parse(req.body);
   const key = z.string().min(8).max(100).parse(req.get('Idempotency-Key'));
   const userId = req.user!.id;
+  if(emailEnabled() && req.user!.role !== 'ADMIN'){
+    const customer=await db.user.findUnique({where:{id:userId}});
+    if(!customer?.emailVerifiedAt || customer.isGuest)throw new HttpError(403,'Verify your account email before placing an order');
+    if(input.shippingAddress.email.toLowerCase()!==customer.email)throw new HttpError(400,'Use your verified account email for this order');
+  }
   const requestHash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
   const result = await transaction(async tx => {
     const existing = await tx.order.findUnique({ where: { userId_idempotencyKey: { userId, idempotencyKey: key } }, include: { items: true } });

@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { rateLimit } from 'express-rate-limit';
+import { emailAuth, emailEnabled, sendAccountEmail } from './email-auth.js';
 import { db } from './db.js';
 import { HttpError } from './domain.js';
 declare global { namespace Express { interface Request { user?: { id: string; role: string } } } }
@@ -13,14 +14,15 @@ export const authenticate: RequestHandler = async (req, _res, next) => {
   try { payload = jwt.verify(req.headers.authorization?.replace(/^Bearer /, '') ?? '', secret(), { algorithms: ['HS256'], issuer: 'boutique-api', audience: 'boutique-store' }); } catch { throw new HttpError(401, 'Authentication required'); }
   if (typeof payload === 'string' || !payload.sub) throw new HttpError(401, 'Invalid token');
   const user = await db.user.findUnique({ where: { id: payload.sub } });
-  if (!user?.active) throw new HttpError(401, 'Account unavailable');
+  if (!user?.active || (payload.version ?? 0) !== user.authVersion) throw new HttpError(401, 'Account unavailable');
   req.user = { id: user.id, role: user.role }; next();
 };
 export const admin: RequestHandler = (req, _res, next) => { if (req.user?.role !== 'ADMIN') throw new HttpError(403, 'Admin access required'); next(); };
 export const auth = Router();
-auth.get('/me', authenticate, async (req, res) => { res.json(await db.user.findUnique({ where: { id: req.user!.id }, select: { id: true, email: true, name: true, role: true, isGuest: true } })); });
+auth.get('/me', authenticate, async (req, res) => { res.json(await db.user.findUnique({ where: { id: req.user!.id }, select: { id: true, email: true, name: true, role: true, isGuest: true, emailVerifiedAt: true } })); });
 auth.use(rateLimit({ windowMs: 15 * 60 * 1000, limit: 20 }));
-export const tokenFor = (id: string) => jwt.sign({}, secret(), { subject: id, expiresIn: '12h', algorithm: 'HS256', issuer: 'boutique-api', audience: 'boutique-store' });
+auth.use(emailAuth);
+export const tokenFor = (id: string, version = 0) => jwt.sign({version}, secret(), { subject: id, expiresIn: '12h', algorithm: 'HS256', issuer: 'boutique-api', audience: 'boutique-store' });
 auth.post('/guest', async (_req, res) => {
   const user = await db.user.create({ data: { email: `guest-${randomUUID()}@guest.invalid`, name: 'Guest', isGuest: true, passwordHash: await bcrypt.hash(randomBytes(32).toString('hex'), 12) } });
   res.status(201).json({ token: tokenFor(user.id) });
@@ -29,12 +31,13 @@ const credentials = z.object({ email: z.string().email().transform(v => v.toLowe
 auth.post('/register', async (req, res) => {
   const input = credentials.extend({ name: z.string().min(1).max(100) }).parse(req.body);
   const user = await db.user.create({ data: { email: input.email, name: input.name, passwordHash: await bcrypt.hash(input.password, 12) }, select: { id: true, email: true, name: true } });
+  if(emailEnabled()) { try { await sendAccountEmail(user.email,'verify'); } catch { /* Account remains usable; verification can be resent. */ } }
   res.status(201).json(user);
 });
 auth.post('/login', async (req, res) => {
   const input = credentials.parse(req.body);
   const user = await db.user.findUnique({ where: { email: input.email } });
   if (!user?.active || !(await bcrypt.compare(input.password, user.passwordHash))) throw new HttpError(401, 'Invalid credentials');
-  res.json({ token: tokenFor(user.id) });
+  res.json({ token: tokenFor(user.id,user.authVersion) });
 });
 export const validateSecret = secret;
