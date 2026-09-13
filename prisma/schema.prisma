@@ -76,6 +76,7 @@ model Product {
   modelSpecs  String?
   images      String[]
   active      Boolean   @default(true)
+  paymentPolicy String @default("COD_ONLY")
   categoryId  String
   category    Category  @relation(fields: [categoryId], references: [id])
   variants    Variant[]
@@ -113,6 +114,11 @@ model Order {
   status          OrderStatus   @default(PENDING)
   paymentStatus   PaymentStatus @default(UNPAID)
   paymentMethod   String        @default("COD")
+  razorpayOrderId String? @unique
+  razorpayPaymentId String? @unique
+  paymentExpiresAt DateTime?
+  paymentTest Boolean @default(false)
+  refundRequired Boolean @default(false)
   currency        String        @default("INR")
   subtotal        Int
   discount        Int           @default(0)

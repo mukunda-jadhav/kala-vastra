@@ -1,3 +1,4 @@
+import {allowsPayment,razorpayConfig} from './payment-domain.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db, transaction } from './db.js';
@@ -7,7 +8,7 @@ export const management = Router();
 management.use(authenticate, admin);
 management.get('/dashboard', async (_req, res) => {
   const [orders, customers, variants, products, subscribers] = await Promise.all([db.order.findMany({ include: { items: true }, orderBy: { createdAt: 'desc' } }), db.user.count({ where: { role: 'CUSTOMER', active: true, isGuest: false } }), db.variant.findMany({ where: { active: true, product: { active: true }, stock: { lte: 5 } }, include: { product: true } }), db.product.count({ where: { active: true } }), db.subscriber.count()]);
-  const valid = orders.filter(o => o.status !== 'CANCELLED');
+  const valid = orders.filter(o => !o.paymentTest&&o.status !== 'CANCELLED'&&(o.paymentMethod==='COD'||o.paymentStatus==='PAID'));
   const top: Record<string, { title: string; quantity: number; revenue: number }> = {};
   for (const o of valid) for (const i of o.items) { top[i.variantId] ??= { title: i.title, quantity: 0, revenue: 0 }; top[i.variantId].quantity += i.quantity; top[i.variantId].revenue += i.unitPrice*i.quantity; }
   const daily = Array.from({ length: 14 }, (_, i) => { const date = new Date(); date.setUTCDate(date.getUTCDate()-13+i); const key = date.toISOString().slice(0,10); return { date: key, total: valid.filter(o => o.createdAt.toISOString().startsWith(key)).reduce((s,o) => s+o.total,0) }; });
@@ -41,7 +42,7 @@ management.patch('/coupons/:id', async (req,res) => { const data = couponInput.p
 management.delete('/coupons/:id', async (req,res) => { await db.coupon.update({ where: { id: String(req.params.id) }, data: { active: false } }); res.status(204).end(); });
 const settingsInput = z.object({ storeName: z.string().min(1).max(100), currency: z.enum(['INR','USD','EUR','GBP']), taxBasisPoints: z.number().int().min(0).max(10000), shippingFee: money, freeShippingThreshold: money, announcement: z.string().max(300), supportEmail: z.string().email(), instagramUrl: z.string().url().startsWith('https://www.instagram.com/').or(z.literal('')), shippingPolicy: z.string().max(6000), returnsPolicy: z.string().max(6000), privacyPolicy: z.string().max(6000) }).strict();
 management.patch('/settings', async (req,res) => res.json(await db.storeSettings.update({ where: { id: 'default' }, data: settingsInput.partial().parse(req.body) })));
-management.get('/integrations', (_req,res) => res.json({ images: process.env.CLOUDINARY_URL ? 'Cloudinary' : 'Local storage', payments: 'COD', onlinePayments: false, instagram: 'Profile link only' }));
+management.get('/integrations', (_req,res) => res.json({ images: process.env.CLOUDINARY_URL ? 'Cloudinary' : 'Local storage', payments: 'COD and Razorpay', onlinePayments: razorpayConfig().enabled, paymentTest:razorpayConfig().test, instagram: 'Profile link only' }));
 
 export const storefront = Router();
 storefront.get('/settings', async (_req,res) => res.json(await db.storeSettings.findUnique({ where: { id: 'default' } })));
@@ -52,14 +53,15 @@ storefront.post('/newsletter', async (req,res) => { const { email } = z.object({
 storefront.post('/quote', async (req,res) => {
   const input = z.object({ items: z.array(z.object({ variantId: z.string(), quantity: z.number().int().min(1).max(20) })).min(1).max(50), couponCode: z.string().trim().toUpperCase().optional() }).parse(req.body);
   const settings = await db.storeSettings.findUniqueOrThrow({ where: { id: 'default' } });
-  const variants = await db.variant.findMany({ where: { id: { in: input.items.map(i => i.variantId) }, active: true, product: { active: true } } });
+  const variants = await db.variant.findMany({ where: { id: { in: input.items.map(i => i.variantId) }, active: true, product: { active: true } },include:{product:true} });
   let subtotal = 0;
   const quantities = new Map<string,number>();
   for (const i of input.items) quantities.set(i.variantId,(quantities.get(i.variantId) ?? 0)+i.quantity);
   for (const [id,quantity] of quantities) { const v = variants.find(v => v.id === id); if (!v || v.stock < quantity || quantity > 20) throw new HttpError(409,'An item is no longer available in the requested quantity'); subtotal += v.price*quantity; }
   let discount = 0;
   if (input.couponCode) { const c = await db.coupon.findUnique({ where: { code: input.couponCode } }); const now = new Date(); if (!c?.active || c.startsAt > now || c.expiresAt <= now || c.minimumSpend > subtotal || (c.maxUses !== null && c.usedCount >= c.maxUses)) throw new HttpError(400,'This code is unavailable or the minimum spend has not been met'); discount = c.type === 'PERCENT' ? Math.floor(subtotal*c.value/100) : c.value; }
-  res.json({ ...totals(subtotal,discount,settings), currency: settings.currency, taxBasisPoints: settings.taxBasisPoints });
+  const paymentMethods=['COD','RAZORPAY'].filter(method=>variants.every(v=>allowsPayment(v.product.paymentPolicy,method))&&(method==='COD'||(razorpayConfig().enabled&&settings.currency==='INR')));
+  res.json({ paymentMethods,paymentTest:razorpayConfig().test, ...totals(subtotal,discount,settings), currency: settings.currency, taxBasisPoints: settings.taxBasisPoints });
 });
 storefront.get('/reviews', async (_req,res) => res.json(await db.review.findMany({ take: 12, orderBy: { createdAt: 'desc' }, include: { user: { select: { name: true } }, product: { select: { title: true } } } })));
 storefront.get('/products/:id/reviews', async (req,res) => res.json(await db.review.findMany({ where: { productId: String(req.params.id) }, orderBy: { createdAt: 'desc' }, include: { user: { select: { name: true } } } })));

@@ -1,3 +1,4 @@
+import {allowsPayment,razorpayConfig} from './payment-domain.js';
 import { Router } from 'express';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -21,12 +22,18 @@ orders.post('/', async (req, res) => {
   const result = await transaction(async tx => {
     const existing = await tx.order.findUnique({ where: { userId_idempotencyKey: { userId, idempotencyKey: key } }, include: { items: true } });
     if (existing) { if (existing.requestHash !== requestHash) throw new HttpError(409, 'Idempotency key already used for another request'); return { order: existing, reused: true }; }
+    if(input.paymentMethod==='RAZORPAY'){
+      if(!razorpayConfig().enabled)throw new HttpError(503,'Online payments are currently unavailable');
+      if(await tx.order.count({where:{userId,paymentMethod:'RAZORPAY',status:'PENDING',paymentStatus:'UNPAID'}})>=5)throw new HttpError(409,'Complete or cancel your existing unpaid orders first');
+    }
     const settings = await tx.storeSettings.findUnique({ where: { id: 'default' } });
     if (!settings) throw new HttpError(503, 'Store settings must be configured');
+    if(input.paymentMethod==='RAZORPAY'&&settings.currency!=='INR')throw new HttpError(400,'Online payments currently support INR only');
     const items = [];
     for (const item of input.items) {
       const variant = await tx.variant.findUnique({ where: { id: item.variantId }, include: { product: true } });
       if (!variant?.active || !variant.product.active) throw new HttpError(409, 'Product unavailable');
+      if(!allowsPayment(variant.product.paymentPolicy,input.paymentMethod))throw new HttpError(409,`${variant.product.title} does not support this payment method. Separate incompatible items into different orders.`);
       const update = await tx.variant.updateMany({ where: { id: variant.id, stock: { gte: item.quantity }, active: true }, data: { stock: { decrement: item.quantity } } });
       if (!update.count) throw new HttpError(409, `Insufficient stock for ${variant.sku}`);
       items.push({ variantId: variant.id, title: variant.product.title, sku: variant.sku, size: variant.size, color: variant.color, unitPrice: variant.price, quantity: item.quantity });
@@ -44,7 +51,8 @@ orders.post('/', async (req, res) => {
     const amount = totals(subtotal, discount, settings);
     if(input.expectedTotal!==undefined&&input.expectedTotal!==amount.total)throw new HttpError(409,'Prices or delivery charges changed. Refresh your checkout total before ordering.');
     if (amount.total > 2000000000) throw new HttpError(400, 'Order exceeds maximum value');
-    const order = await tx.order.create({ data: { userId, idempotencyKey: key, requestHash, ...amount, currency: settings.currency, shippingAddress: input.shippingAddress, paymentMethod: input.paymentMethod, couponId, items: { create: items } }, include: { items: true } });
+    if(input.paymentMethod==='RAZORPAY'&&amount.total<100)throw new HttpError(400,'Online payment minimum is ₹1');
+    const order = await tx.order.create({ data: { userId, idempotencyKey: key, requestHash, ...amount, currency: settings.currency, shippingAddress: input.shippingAddress, paymentMethod: input.paymentMethod, ...(input.paymentMethod==='RAZORPAY'?{paymentTest:razorpayConfig().test,paymentExpiresAt:new Date(Date.now()+45*60*1000)}:{}), couponId, items: { create: items } }, include: { items: true } });
     return { order, reused: false };
   });
   res.status(result.reused ? 200 : 201).json(result.order);
@@ -67,12 +75,13 @@ orders.patch('/:id/status', async (req, res) => {
     const order = await tx.order.findFirst({ where: { id: String(req.params.id), userId: isAdmin ? undefined : req.user!.id }, include: { items: true } });
     if (!order) throw new HttpError(404, 'Order not found');
     if (!canTransition(order.status, input.status)) throw new HttpError(409, 'Invalid order status transition');
+    if(input.status==='SHIPPED'&&order.paymentMethod==='RAZORPAY'&&(order.paymentStatus!=='PAID'||order.paymentTest||order.refundRequired))throw new HttpError(409,'Only verified live online payments can be shipped');
     if (input.status === 'SHIPPED' && !input.trackingNumber) throw new HttpError(400, 'Tracking number required');
     if (input.status === 'CANCELLED') {
       for (const item of order.items) await tx.variant.update({ where: { id: item.variantId }, data: { stock: { increment: item.quantity } } });
       if (order.couponId) await tx.coupon.update({ where: { id: order.couponId }, data: { usedCount: { decrement: 1 } } });
     }
-    return tx.order.update({ where: { id: order.id }, data: input, include: { items: true } });
+    return tx.order.update({ where: { id: order.id }, data: {...input,...(input.status==='CANCELLED'&&order.paymentMethod==='RAZORPAY'&&order.paymentStatus==='PAID'?{refundRequired:true}:{})}, include: { items: true } });
   }));
 });
 orders.delete('/:id', admin, async (req, res) => {
@@ -80,6 +89,7 @@ orders.delete('/:id', admin, async (req, res) => {
   await transaction(async tx => {
     const order = await tx.order.findUnique({ where: { id: String(req.params.id) }, include: { items: true } });
     if (!order) throw new HttpError(404, 'Order not found');
+    if(order.paymentMethod==='RAZORPAY')throw new HttpError(409,'Online payment records must be retained. Cancel the order instead.');
     if (order.status !== 'PENDING' && order.status !== 'DELIVERED') throw new HttpError(409, 'Only pending or delivered orders can be deleted');
     if (order.status === 'PENDING') {
       for (const item of order.items) await tx.variant.update({ where: { id: item.variantId }, data: { stock: { increment: item.quantity } } });

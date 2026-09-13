@@ -1,3 +1,4 @@
+import {payments,paymentWebhook,expirePayments} from './payments.js';
 import 'dotenv/config';
 import express, { type ErrorRequestHandler } from 'express';
 import cors from 'cors';
@@ -17,7 +18,8 @@ import { invoices } from './invoice.js';
 validateSecret();
 const app = express();
 if(process.env.RENDER) app.set('trust proxy',1);
-app.use(helmet({ contentSecurityPolicy: { directives: { 'img-src': ["'self'", 'data:', 'https:'], 'style-src': ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'], 'font-src': ["'self'", 'https://fonts.gstatic.com'], 'script-src': ["'self'"] } } }), cors({ origin: process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000' }));
+app.use(helmet({ contentSecurityPolicy: { directives: { 'img-src': ["'self'", 'data:', 'https:'], 'style-src': ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'], 'font-src': ["'self'", 'https://fonts.gstatic.com'], 'script-src': ["'self'",'https://checkout.razorpay.com'], 'frame-src':["'self'",'https://api.razorpay.com','https://checkout.razorpay.com'], 'connect-src':["'self'",'https://api.razorpay.com','https://checkout.razorpay.com'] } } }), cors({ origin: process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000' }));
+app.post('/api/payments/webhook',express.raw({type:'application/json',limit:'256kb'}),paymentWebhook);
 app.use('/api', express.json({ limit: '9mb' }), rateLimit({ windowMs: 60000, limit: 240 }));
 // Enable on the source deployment before transferring the database.
 app.use('/api', (req, res, next) => {
@@ -39,6 +41,7 @@ app.use('/api/orders', invoices);
 app.use('/api', storefront);
 app.use('/api/products', products);
 app.use('/api/orders', orders);
+app.use('/api/payments',payments);
 // Render hosts the API; customer and admin pages live on Netlify.
 if (process.env.RENDER) app.use((req, res, next) => {
   if (!['GET', 'HEAD'].includes(req.method) || /^\/(api|uploads|health|healthz)(\/|$)/i.test(req.path)) return next();
@@ -64,5 +67,5 @@ const errors: ErrorRequestHandler = (err, _req, res, _next) => {
 app.use(errors);
 const server = app.listen(Number(process.env.PORT ?? 4000), process.env.RENDER ? '0.0.0.0' : '127.0.0.1', () => console.log('Kala Vastra server ready'));
 // Keep the local app alive until an explicit shutdown, including desktop launchers.
-const keepAlive = setInterval(() => {}, 30000);
+const keepAlive = setInterval(() => {void expirePayments().catch(()=>console.warn('Payment cleanup will retry'));},60000);
 for (const signal of ['SIGINT','SIGTERM']) process.on(signal, () => { clearInterval(keepAlive); server.close(() => { void db.$disconnect().then(() => process.exit(0)); }); });

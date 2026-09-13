@@ -13,7 +13,7 @@ export function invoiceDocument(order:InvoiceOrder, settings:{storeName:string;s
   doc.rect(0,0,596,9).fill(accent);
   doc.font('Times-Roman').fontSize(28).fillColor(ink).text('KALA VASTRA',44,35,{width:350});
   doc.font('Helvetica').fontSize(9).fillColor(accent).text('THE FASHION HOUSE',45,69,{characterSpacing:2});
-  text('ORDER INVOICE',391,43,160,11,true,'right');rule(97);
+  text(order.paymentTest?'TEST ORDER - NOT A SALE':'ORDER INVOICE',391,43,160,10,true,'right');rule(97);
  };
  header();
  let y=119;
