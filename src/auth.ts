@@ -6,6 +6,8 @@ import { z } from 'zod';
 import { rateLimit } from 'express-rate-limit';
 import { emailAuth, emailEnabled, sendAccountEmail } from './email-auth.js';
 import { firebaseSelected, firebaseSignIn, syncFirebaseSession } from './firebase-auth.js';
+import { beginFirebaseRegistration, completeFirebaseRegistration, registrationTicket, resendSignupVerification, sendSignupVerification } from './registration.js';
+import { firebaseAdmin } from './firebase-auth.js';
 import { db } from './db.js';
 import { HttpError } from './domain.js';
 declare global { namespace Express { interface Request { user?: { id: string; role: string } } } }
@@ -32,16 +34,32 @@ auth.post('/guest', async (_req, res) => {
 const credentials = z.object({ email: z.string().email().transform(v => v.toLowerCase()), password: z.string().min(12).max(72) }).strict();
 auth.post('/register', async (req, res) => {
   const input = credentials.extend({ name: z.string().min(1).max(100) }).parse(req.body);
+  if(emailEnabled()&&firebaseSelected()){res.status(202).json(await beginFirebaseRegistration(input));return;}
   const user = await db.user.create({ data: { email: input.email, name: input.name, passwordHash: await bcrypt.hash(input.password, 12) }, select: { id: true, email: true, name: true } });
   if(emailEnabled()) { try { await sendAccountEmail(user.email,'verify'); } catch { /* Account remains usable; verification can be resent. */ } }
   res.status(201).json(user);
 });
+auth.post('/complete-registration',async(req,res)=>{
+ const {registrationToken}=z.object({registrationToken:z.string().min(1).max(10000)}).strict().parse(req.body);
+ const result=await completeFirebaseRegistration(registrationToken);
+ res.json({token:tokenFor(result.user.id,result.user.authVersion,result.session)});
+});
+auth.post('/resend-registration',async(req,res)=>{
+ const {registrationToken}=z.object({registrationToken:z.string().min(1).max(10000)}).strict().parse(req.body);
+ await resendSignupVerification(registrationToken);
+ res.json({message:'Check your inbox and spam folder for the verification link.'});
+});
 auth.post('/login', async (req, res) => {
-  const input = credentials.parse(req.body);
+  const input = credentials.extend({password:z.string().min(1).max(72)}).parse(req.body);
   const user = await db.user.findUnique({ where: { email: input.email } });
   if(!user?.active)throw new HttpError(401,'Invalid credentials');
   if(user.role==='CUSTOMER'&&!user.isGuest&&(user.firebaseUid || (emailEnabled()&&firebaseSelected()))){
     const firebaseSession=await firebaseSignIn(user,input.password);
+    const record=await firebaseAdmin().getUser(user.id);
+    if(emailEnabled()&&!record.emailVerified){
+      try{await sendSignupVerification(user.id);}catch(e){if(!(e instanceof HttpError&&e.status===429))throw e;}
+      res.status(202).json({verificationRequired:true,email:user.email,registrationToken:registrationTicket({uid:user.id,email:user.email,name:user.name,session:firebaseSession})});return;
+    }
     res.json({token:tokenFor(user.id,user.authVersion,firebaseSession)});return;
   }
   if(!(await bcrypt.compare(input.password,user.passwordHash)))throw new HttpError(401,'Invalid credentials');

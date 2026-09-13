@@ -72,6 +72,7 @@ export async function syncFirebaseSession(user:User,session:unknown){
   const claims=await admin.verifySessionCookie(session,true);
   if(claims.uid!==user.firebaseUid)throw new HttpError(401,'Account unavailable');
   const record=await admin.getUser(claims.uid);assertFirebaseIdentity(record,user);
+  if(process.env.EMAIL_AUTH_ENABLED==='true'&&!record.emailVerified)throw new HttpError(401,'Sign in again to verify your email before continuing.');
   const verified=record.emailVerified?(user.emailVerifiedAt??new Date()):null;
   if(!!verified!==!!user.emailVerifiedAt)await db.user.update({where:{id:user.id},data:{emailVerifiedAt:verified}});
  }catch(e){

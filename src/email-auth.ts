@@ -3,6 +3,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { firebaseEmail, firebaseSelected } from './firebase-auth.js';
+import {resetPendingSignup} from './registration.js';
 import { db } from './db.js';
 import { HttpError } from './domain.js';
 export const emailEnabled=()=>process.env.EMAIL_AUTH_ENABLED==='true';
@@ -26,6 +27,7 @@ async function deliver(to:string,kind:'verify'|'reset',token:string){
 }
 export async function sendAccountEmail(email:string,kind:'verify'|'reset'){
  const user=await db.user.findUnique({where:{email}});
+ if(!user&&kind==='reset'&&firebaseSelected()){await resetPendingSignup(email);return;}
  if(!user?.active||user.isGuest||user.role!=='CUSTOMER'||(kind==='verify'&&user.emailVerifiedAt))return;
  if(user.firebaseUid || firebaseSelected()){
   const now=new Date();

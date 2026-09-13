@@ -2,14 +2,11 @@ import {useEffect,useState} from 'react';
 import {Link} from 'react-router-dom';
 import {api} from './api';
 import {useStore} from './store';
-import {useResource} from './hooks';
 import {ErrorBox} from './components';
 
-export function VerificationNotice(){
- const {user,setUser}=useStore(),{data}=useResource<{enabled:boolean}>('/auth/email-status');
- const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
- if(!data?.enabled||!user||user.isGuest||user.role==='ADMIN'||user.emailVerifiedAt)return null;
- return <section className="panel"><h3>Verify your email</h3><p>Verify {user.email} before placing an order. Check your inbox and spam folder for the link.</p>{message&&<p role="status">{message}</p>}{error&&<ErrorBox error={error}/>}<div className="form-actions"><button className="outline" disabled={busy} onClick={async()=>{setBusy(true);setError('');try{setMessage((await api('/auth/send-verification',{method:'POST',body:JSON.stringify({email:user.email})})).message);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>Resend verification email</button><button className="outline" disabled={busy} onClick={async()=>{setBusy(true);try{const me=await api('/auth/me');setUser(me);if(!me.emailVerifiedAt)setMessage('Not verified yet. Open the link in your email first.');}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>I have verified my email</button></div></section>;
+export function RegistrationCheck({pending,done,back}:{pending:{registrationToken:string;email:string};done:()=>void;back:()=>void}){
+ const{login}=useStore();const[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
+ return <div className="section account-page"><span className="eyebrow">VERIFY YOUR EMAIL</span><h1>Check your inbox.</h1><p>We sent a verification link to <b>{pending.email}</b>. Open it, then return here to finish. New shop accounts are created only after verification.</p>{error&&<ErrorBox error={error}/ >}{message&&<p role="status">{message}</p>}<div className="form-actions"><button className="button" disabled={busy} onClick={async()=>{setBusy(true);setError('');try{const result=await api('/auth/complete-registration',{method:'POST',body:JSON.stringify({registrationToken:pending.registrationToken})});await login(result.token);done();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>{busy?'Checking…':'I verified my email — continue'}</button><button className="outline" disabled={busy} onClick={async()=>{setBusy(true);setError('');try{setMessage((await api('/auth/resend-registration',{method:'POST',body:JSON.stringify({registrationToken:pending.registrationToken})})).message);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>Resend email</button><button className="text-link" disabled={busy} onClick={back}>Back to sign in / change email</button></div><p className="muted">Check Spam if the email is missing. This signup session expires after one hour.</p></div>;
 }
 export function EmailAction({kind}:{kind:'forgot'|'reset'|'verify'}){
  const {logout}=useStore();

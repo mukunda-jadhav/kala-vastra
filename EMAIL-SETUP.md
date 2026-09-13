@@ -19,6 +19,10 @@ The shop keeps its PostgreSQL customer IDs, orders, and administrator login. Fir
 
 Never put the service-account JSON in Netlify's frontend variables, Git, or chat. Firebase is not activated until credentials and the console setup are complete. Spark has email quotas; monitor usage before increasing traffic.
 
+## Signup before account creation
+New signup sends a Firebase verification link and returns a one-hour, purpose-specific signup ticket. No PostgreSQL customer/account/order identity is created until the server confirms Firebase emailVerified and a valid, unrevoked signup session. A temporary Firebase authentication identity is necessary to send its default verification email. Pending signup is preserved in sessionStorage across a refresh without storing the password. The customer clicks the email link, returns, and presses Continue. Resends have a one-minute cooldown.
+Existing unverified customers verify during sign-in, before receiving a shop session. The old account/checkout verification panel is removed. Existing accounts and orders are not deleted.
+
 ## Customer behavior and migration
 - Existing customers are imported lazily on login or recovery using their existing bcrypt hash and original customer ID. Orders remain linked.
 - No password import overwrites an existing Firebase user. Email/UID conflicts fail closed for review.
