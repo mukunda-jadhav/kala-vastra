@@ -38,3 +38,8 @@ test('Existing Firebase password and verification are not overwritten',async()=>
  const record={uid:user.id,email:user.email,disabled:false,emailVerified:true} as UserRecord,f=fake(record);
  assert.equal((await importFirebaseIdentity(f.admin,user)).emailVerified,true);assert.equal(f.stats().imports,0);
 });
+test('Google-linked customers retain their local ID while validating the linked Firebase UID',()=>{
+ const linked={...user,firebaseUid:'google-remote-uid'};
+ assert.doesNotThrow(()=>assertFirebaseIdentity({uid:linked.firebaseUid,email:user.email,disabled:false},linked));
+ assert.throws(()=>assertFirebaseIdentity({uid:user.id,email:user.email,disabled:false},linked),/Account unavailable/);
+});

@@ -27,6 +27,32 @@ auth.get('/me', authenticate, async (req, res) => { res.json(await db.user.findU
 auth.use(rateLimit({ windowMs: 15 * 60 * 1000, limit: 20 }));
 auth.use(emailAuth);
 export const tokenFor = (id: string, version = 0, firebaseSession?:string) => jwt.sign({version,...(firebaseSession?{firebaseSession}:{})}, secret(), { subject: id, expiresIn: '12h', algorithm: 'HS256', issuer: 'boutique-api', audience: 'boutique-store' });
+auth.get('/google-config',(_req,res)=>{
+ if(!emailEnabled()||!firebaseSelected()||!process.env.FIREBASE_WEB_API_KEY){res.json({enabled:false});return;}
+ const projectId=JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON||'{}').project_id;
+ res.json({enabled:!!projectId,apiKey:process.env.FIREBASE_WEB_API_KEY,projectId,authDomain:projectId+'.firebaseapp.com'});
+});
+auth.post('/google',async(req,res)=>{
+ const {idToken}=z.object({idToken:z.string().min(1).max(10000)}).strict().parse(req.body);
+ const adminAuth=firebaseAdmin();
+ let claims;
+ try{claims=await adminAuth.verifyIdToken(idToken,true);}catch{throw new HttpError(401,'Google sign-in could not be verified');}
+ if(claims.firebase.sign_in_provider!=='google.com'||!claims.email_verified||!claims.email)throw new HttpError(401,'Use a verified Google account');
+ const remote=await adminAuth.getUser(claims.uid);
+ if(remote.disabled||!remote.emailVerified||remote.email?.toLowerCase()!==claims.email.toLowerCase())throw new HttpError(401,'Account unavailable');
+ const email=claims.email.toLowerCase();
+ const firebaseSession=await adminAuth.createSessionCookie(idToken,{expiresIn:12*60*60*1000});
+ const user=await db.$transaction(async tx=>{
+  const existing=await tx.user.findUnique({where:{email}});
+  if(existing){
+   if(existing.role!=='CUSTOMER'||existing.isGuest||!existing.active)throw new HttpError(403,'Use the administrator sign-in for admin accounts');
+   if(existing.firebaseUid&&existing.firebaseUid!==claims.uid)throw new HttpError(409,'Sign in with your existing email/password account to resolve this account link');
+   return tx.user.update({where:{id:existing.id},data:{firebaseUid:claims.uid,emailVerifiedAt:existing.emailVerifiedAt??new Date(),...(!existing.firebaseUid?{authVersion:{increment:1},resetTokenHash:null,verifyTokenHash:null}:{})}});
+  }
+  return tx.user.create({data:{id:claims.uid,firebaseUid:claims.uid,email,name:(remote.displayName||email.split('@')[0]).slice(0,100),emailVerifiedAt:new Date(),passwordHash:await bcrypt.hash(randomBytes(32).toString('hex'),12)}});
+ });
+ res.json({token:tokenFor(user.id,user.authVersion,firebaseSession)});
+});
 auth.post('/guest', async (_req, res) => {
   const user = await db.user.create({ data: { email: `guest-${randomUUID()}@guest.invalid`, name: 'Guest', isGuest: true, passwordHash: await bcrypt.hash(randomBytes(32).toString('hex'), 12) } });
   res.status(201).json({ token: tokenFor(user.id) });
@@ -55,10 +81,10 @@ auth.post('/login', async (req, res) => {
   if(!user?.active)throw new HttpError(401,'Invalid credentials');
   if(user.role==='CUSTOMER'&&!user.isGuest&&(user.firebaseUid || (emailEnabled()&&firebaseSelected()))){
     const firebaseSession=await firebaseSignIn(user,input.password);
-    const record=await firebaseAdmin().getUser(user.id);
+    const record=await firebaseAdmin().getUser(user.firebaseUid??user.id);
     if(emailEnabled()&&!record.emailVerified){
-      try{await sendSignupVerification(user.id);}catch(e){if(!(e instanceof HttpError&&e.status===429))throw e;}
-      res.status(202).json({verificationRequired:true,email:user.email,registrationToken:registrationTicket({uid:user.id,email:user.email,name:user.name,session:firebaseSession})});return;
+      try{await sendSignupVerification(record.uid);}catch(e){if(!(e instanceof HttpError&&e.status===429))throw e;}
+      res.status(202).json({verificationRequired:true,email:user.email,registrationToken:registrationTicket({uid:record.uid,email:user.email,name:user.name,session:firebaseSession})});return;
     }
     res.json({token:tokenFor(user.id,user.authVersion,firebaseSession)});return;
   }

@@ -26,8 +26,8 @@ export async function firebaseRequest(action:string,body:Record<string,unknown>)
  }
  return data;
 }
-export function assertFirebaseIdentity(record:Pick<UserRecord,'uid'|'email'|'disabled'>,user:Pick<User,'id'|'email'>){
- if(record.uid!==user.id || record.email?.toLowerCase()!==user.email.toLowerCase() || record.disabled)throw new HttpError(401,'Account unavailable');
+export function assertFirebaseIdentity(record:Pick<UserRecord,'uid'|'email'|'disabled'>,user:Pick<User,'id'|'email'> & {firebaseUid?:string|null}){
+ if(record.uid!==(user.firebaseUid??user.id) || record.email?.toLowerCase()!==user.email.toLowerCase() || record.disabled)throw new HttpError(401,'Account unavailable');
 }
 // Call inside a database row lock: import only missing users, never overwrite a Firebase password.
 export async function importFirebaseIdentity(admin:Pick<Auth,'getUser'|'getUserByEmail'|'importUsers'>,user:User){
@@ -54,7 +54,8 @@ export async function ensureFirebaseUser(user:User){
   await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${user.id} FOR UPDATE`;
   const current=await tx.user.findUniqueOrThrow({where:{id:user.id}});
   if(!current.active||current.isGuest||current.role!=='CUSTOMER')throw new HttpError(401,'Account unavailable');
-  const record=await importFirebaseIdentity(admin,current);
+  const record=current.firebaseUid?await admin.getUser(current.firebaseUid):await importFirebaseIdentity(admin,current);
+  assertFirebaseIdentity(record,current);
   await tx.user.update({where:{id:user.id},data:{firebaseUid:record.uid,emailVerifiedAt:record.emailVerified?(current.emailVerifiedAt??new Date()):null,verifyTokenHash:null,verifyExpiresAt:null,resetTokenHash:null,resetExpiresAt:null}});
   return record;
  },{timeout:30000,maxWait:10000});
@@ -62,7 +63,7 @@ export async function ensureFirebaseUser(user:User){
 export async function firebaseSignIn(user:User,password:string){
  await ensureFirebaseUser(user);
  const result=await firebaseRequest('signInWithPassword',{email:user.email,password,returnSecureToken:true});
- if(result.localId!==user.id)throw new HttpError(401,'Account unavailable');
+ if(result.localId!==(user.firebaseUid??user.id))throw new HttpError(401,'Account unavailable');
  return firebaseAdmin().createSessionCookie(result.idToken,{expiresIn:12*60*60*1000});
 }
 export async function syncFirebaseSession(user:User,session:unknown){

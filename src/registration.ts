@@ -53,7 +53,7 @@ export async function completeFirebaseRegistration(token:string){
  const user=await db.$transaction(async tx=>{
   const existing=await tx.user.findUnique({where:{email:claims.email}});
   if(existing){
-   if(existing.id!==claims.uid||existing.role!=='CUSTOMER'||existing.isGuest||!existing.active)throw new HttpError(409,'Account conflict. Please sign in.');
+   if((existing.firebaseUid??existing.id)!==claims.uid||existing.role!=='CUSTOMER'||existing.isGuest||!existing.active)throw new HttpError(409,'Account conflict. Please sign in.');
    return tx.user.update({where:{id:existing.id},data:{emailVerifiedAt:existing.emailVerifiedAt??new Date()}});
   }
   return tx.user.create({data:{id:claims.uid,firebaseUid:claims.uid,email:claims.email,name:claims.name,emailVerifiedAt:new Date(),passwordHash:await bcrypt.hash(randomBytes(32).toString('hex'),12)}});

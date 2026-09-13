@@ -20,3 +20,7 @@
 .category-menu[open]>div{animation:category-reveal 160ms ease-out}
 @keyframes category-reveal{from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:translateY(0)}}
 @media(prefers-reduced-motion:reduce){.category-menu summary svg{transition:none}.category-menu[open]>div{animation:none}}
+
+.google-signin{width:100%;min-height:48px;border:1px solid #b7b0a7;border-radius:28px;background:#fff;color:#292620;display:flex;align-items:center;justify-content:center;gap:12px;font:inherit;cursor:pointer;margin-top:24px}
+.google-signin:hover{background:#f7f4ef}.google-signin:focus-visible{outline:3px solid #8b6547;outline-offset:3px}.google-signin:disabled{opacity:.6;cursor:wait}
+.auth-divider{display:flex;align-items:center;gap:18px;margin:24px 0;color:#726c62}.auth-divider span{height:1px;flex:1;background:#ddd6cc}
