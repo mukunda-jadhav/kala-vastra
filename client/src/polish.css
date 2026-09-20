@@ -122,6 +122,11 @@ dialog { border: 1px solid var(--line); border-radius: 16px; padding: 28px; }
 .size-options button { min-width: 44px; min-height: 44px; border-color: var(--control-border); border-radius: 6px; font-size: 13px; }
 .size-options button:hover:not(:disabled):not(.active) { background: var(--rose); border-color: var(--wine); }
 .size-options button.active { box-shadow: 0 2px 4px #4e202e18; font-weight: 600; }
+.color-options { display: flex; flex-wrap: wrap; gap: 10px; }
+.color-options button { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; min-width: 92px; max-width: 100%; padding: 10px 16px; border: 1px solid var(--control-border); border-radius: 8px; background: var(--surface); font-size: 14px; }
+.color-options button span { overflow-wrap: anywhere; text-transform: capitalize; }
+.color-options button:hover { background: var(--rose); border-color: var(--wine); }
+.color-options button.active { background: var(--wine); border-color: var(--wine); color: white; font-weight: 600; }
 .filter-colors button { min-height: 44px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; padding: 8px; gap: 7px; }
 .filter-colors button.active { background: var(--rose); }
 .pagination button { width: 44px; height: 44px; border-radius: 6px; }
