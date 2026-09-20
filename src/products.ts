@@ -27,7 +27,7 @@ products.post('/', authenticate, admin, async (req, res) => {
   variants.forEach(validateVariantPrice);
   res.status(201).json(await db.product.create({ data: { ...data, variants: { create: variants } }, include: { variants: true } }));
 });
-products.patch('/:id', authenticate, admin, async (req, res) => { res.json(await db.product.update({ where: { id: String(req.params.id) }, data: productInput.partial().parse(req.body) })); });
-products.delete('/:id', authenticate, admin, async (req, res) => { await db.product.update({ where: { id: String(req.params.id) }, data: { active: false } }); res.status(204).end(); });
+products.patch('/:id', authenticate, admin, async (req, res) => { res.json(await db.product.update({ where: { id: String(req.params.id), deletedAt:null }, data: productInput.partial().parse(req.body) })); });
+products.delete('/:id', authenticate, admin, async (req, res) => { await db.product.update({ where: { id: String(req.params.id) }, data: { active: false, deletedAt:new Date(), variants:{updateMany:{where:{},data:{active:false}}} } }); res.status(204).end(); });
 products.post('/:id/variants', authenticate, admin, async (req, res) => { const data=variantInput.parse(req.body);validateVariantPrice(data);res.status(201).json(await db.variant.create({ data: { ...data, productId: String(req.params.id) } })); });
 products.patch('/:id/variants/:variantId', authenticate, admin, async (req, res) => { const data=variantInput.partial().parse(req.body);const where={ id: String(req.params.variantId), productId: String(req.params.id) };const previous=await db.variant.findUniqueOrThrow({where});validateVariantPrice({...previous,...data});res.json(await db.variant.update({ where, data })); });

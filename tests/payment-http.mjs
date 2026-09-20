@@ -52,7 +52,34 @@ try{
  const cancelled=await call(`/orders/${order.id}/status`,{method:'PATCH',body:{status:'CANCELLED'}});assert.equal(cancelled.refundRequired,true);
  const abandoned=await call('/orders',{method:'POST',body,key:'abandoned-'+suffix,status:201});await db.order.update({where:{id:abandoned.id},data:{paymentExpiresAt:new Date(0)}});await expirePayments();await expirePayments();assert.equal((await db.order.findUnique({where:{id:abandoned.id}})).status,'CANCELLED');assert.equal((await db.variant.findUnique({where:{id:v.id}})).stock,30);
  remotePayments.set(pay.id,{...pay,status:'refunded',amount_refunded:order.total});const refunded=await call(`/payments/${order.id}/check`,{method:'POST',body:{}});assert.equal(refunded.paymentStatus,'REFUNDED');assert.equal(refunded.refundRequired,false);
- console.log(`PASS: ${checks} HTTP payment checks plus concurrency, stock restoration and refund assertions`);
+ await call(`/orders/${order.id}`,{method:'DELETE',body:{confirm:true},status:403});
+ await call(`/orders/${order.id}`,{user:admin,method:'DELETE',body:{confirm:true},status:204});
+ await call(`/orders/${order.id}`,{status:404});
+ await call(`/orders/${order.id}/invoice`,{status:404});
+ assert.ok((await db.order.findUnique({where:{id:order.id}})).deletedAt);
+ assert.equal((await db.variant.findUnique({where:{id:v.id}})).stock,30);
+ const history=await call('/orders');assert.ok(!history.data.some(o=>o.id===order.id));
+ const cod=await call('/orders',{method:'POST',body:{...body,paymentMethod:'COD'},key:'cod-delete-'+suffix,status:201});
+ await call(`/orders/${cod.id}/status`,{method:'PATCH',body:{status:'CANCELLED'}});
+ await call(`/orders/${cod.id}`,{user:admin,method:'DELETE',body:{confirm:true},status:204});
+ await call(`/orders/${cod.id}`,{user:admin,method:'DELETE',body:{confirm:true},status:404});
+ assert.equal((await db.variant.findUnique({where:{id:v.id}})).stock,30);
+ const late=await call('/orders',{method:'POST',body,key:'late-delete-'+suffix,status:201});
+ const lateSession=await call(`/payments/${late.id}/session`,{method:'POST',body:{}});
+ await call(`/orders/${late.id}/status`,{method:'PATCH',body:{status:'CANCELLED'}});
+ await call(`/orders/${late.id}`,{user:admin,method:'DELETE',body:{confirm:true},status:204});
+ const latePay={...pay,id:'pay_late',order_id:lateSession.orderId,amount:late.total};remotePayments.set(latePay.id,latePay);
+ const lateRaw=JSON.stringify({event:'payment.captured',payload:{payment:{entity:latePay}}});
+ await call('/payments/webhook',{user:null,method:'POST',body:lateRaw,headers:{'x-razorpay-signature':createHmac('sha256','mock-webhook').update(lateRaw).digest('hex')}});
+ const visible=await call(`/orders/${late.id}`,{user:admin});assert.equal(visible.refundRequired,true);assert.equal(visible.deletedAt,null);
+ await db.order.update({where:{id:late.id},data:{paymentTest:false}});
+ await call(`/orders/${late.id}`,{user:admin,method:'DELETE',body:{confirm:true},status:409});
+ await call(`/products/${product.id}`,{method:'DELETE',status:403});
+ await call(`/products/${product.id}`,{user:admin,method:'DELETE',status:204});
+ await call(`/products/${product.id}`,{status:404});
+ const catalog=await call('/admin/products',{user:admin});assert.ok(!catalog.some(p=>p.id===product.id));
+ assert.ok((await db.product.findUnique({where:{id:product.id}})).deletedAt);
+ console.log(`PASS: ${checks} HTTP payment/deletion checks plus concurrency, stock restoration and refund assertions`);
 }catch(e){console.error(e);process.exitCode=1;}finally{
  const ids=[customer?.id,other?.id,admin?.id].filter(Boolean);await db.orderItem.deleteMany({where:{order:{userId:{in:ids}}}});await db.order.deleteMany({where:{userId:{in:ids}}});if(product){await db.variant.deleteMany({where:{productId:product.id}});await db.product.delete({where:{id:product.id}});}if(category)await db.category.delete({where:{id:category.id}});await db.user.deleteMany({where:{id:{in:ids}}});await db.$disconnect();process.exit(process.exitCode??0);
 }

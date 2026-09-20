@@ -157,6 +157,10 @@ dialog { border: 1px solid var(--line); border-radius: 16px; padding: 28px; }
 .summary-item small { font-size: 12px; }
 .order-summary { padding: 28px; border: 1px solid var(--line); background: #f7f2ed; }
 .order-list-card { border-radius: 10px; padding: 20px; }
+.order-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 24px 0; }
+.order-actions>.outline { margin: 0; min-height: 48px; }
+.confirmation .order-actions { justify-content: center; }
+@media (max-width: 650px) { .order-actions>.outline { flex: 1 1 180px; } }
 .service-strip span { font-size: 14px; font-weight: 500; }
 .service-strip small { font-size: 12px; font-weight: 400; }
 .footer-top p, .footer-small { font-size: 14px; }

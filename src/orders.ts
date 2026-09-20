@@ -21,6 +21,7 @@ orders.post('/', async (req, res) => {
   const requestHash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
   const result = await transaction(async tx => {
     const existing = await tx.order.findUnique({ where: { userId_idempotencyKey: { userId, idempotencyKey: key } }, include: { items: true } });
+    if (existing?.deletedAt) throw new HttpError(409, 'This order was deleted. Start a new checkout.');
     if (existing) { if (existing.requestHash !== requestHash) throw new HttpError(409, 'Idempotency key already used for another request'); return { order: existing, reused: true }; }
     if(input.paymentMethod==='RAZORPAY'){
       if(!razorpayConfig().enabled)throw new HttpError(503,'Online payments are currently unavailable');
@@ -59,12 +60,12 @@ orders.post('/', async (req, res) => {
 });
 orders.get('/', async (req, res) => {
   const q = z.object({ page: z.coerce.number().int().min(1).max(10000).default(1), limit: z.coerce.number().int().min(1).max(100).default(20), status: statuses.optional() }).strict().parse(req.query);
-  const where = { userId: req.user!.role === 'ADMIN' ? undefined : req.user!.id, status: q.status };
+  const where = { deletedAt: null, userId: req.user!.role === 'ADMIN' ? undefined : req.user!.id, status: q.status };
   const [data, total] = await Promise.all([db.order.findMany({ where, take: q.limit, skip: (q.page-1)*q.limit, orderBy: { createdAt: 'desc' }, include: { items: true } }), db.order.count({ where })]);
   res.json({ data, total, page: q.page, limit: q.limit });
 });
 orders.get('/:id', async (req, res) => {
-  const order = await db.order.findFirst({ where: { id: String(req.params.id), userId: req.user!.role === 'ADMIN' ? undefined : req.user!.id }, include: { items: true } });
+  const order = await db.order.findFirst({ where: { id: String(req.params.id), deletedAt: null, userId: req.user!.role === 'ADMIN' ? undefined : req.user!.id }, include: { items: true } });
   if (!order) throw new HttpError(404, 'Order not found'); res.json(order);
 });
 orders.patch('/:id/status', async (req, res) => {
@@ -72,7 +73,7 @@ orders.patch('/:id/status', async (req, res) => {
   const isAdmin = req.user!.role === 'ADMIN';
   if (!isAdmin && (input.status !== 'CANCELLED' || input.trackingNumber !== undefined)) throw new HttpError(403, 'Customers can only cancel their own pending orders');
   res.json(await transaction(async tx => {
-    const order = await tx.order.findFirst({ where: { id: String(req.params.id), userId: isAdmin ? undefined : req.user!.id }, include: { items: true } });
+    const order = await tx.order.findFirst({ where: { id: String(req.params.id), deletedAt: null, userId: isAdmin ? undefined : req.user!.id }, include: { items: true } });
     if (!order) throw new HttpError(404, 'Order not found');
     if (!canTransition(order.status, input.status)) throw new HttpError(409, 'Invalid order status transition');
     if(input.status==='SHIPPED'&&order.paymentMethod==='RAZORPAY'&&(order.paymentStatus!=='PAID'||order.paymentTest||order.refundRequired))throw new HttpError(409,'Only verified live online payments can be shipped');
@@ -89,8 +90,14 @@ orders.delete('/:id', admin, async (req, res) => {
   await transaction(async tx => {
     const order = await tx.order.findUnique({ where: { id: String(req.params.id) }, include: { items: true } });
     if (!order) throw new HttpError(404, 'Order not found');
-    if(order.paymentMethod==='RAZORPAY')throw new HttpError(409,'Online payment records must be retained. Cancel the order instead.');
-    if (order.status !== 'PENDING' && order.status !== 'DELIVERED') throw new HttpError(409, 'Only pending or delivered orders can be deleted');
+    if(order.deletedAt)throw new HttpError(404,'Order not found');
+    if(order.status==='CANCELLED'){
+      if(order.paymentMethod==='RAZORPAY'&&!order.paymentTest&&order.refundRequired)throw new HttpError(409,'Complete the outstanding refund before deleting this order.');
+      await tx.order.update({where:{id:order.id},data:{deletedAt:new Date()}});
+      return; // Cancellation already returned inventory and released the coupon.
+    }
+    if(order.paymentMethod==='RAZORPAY')throw new HttpError(409,'Cancel the online order before deleting it.');
+    if (order.status !== 'PENDING' && order.status !== 'DELIVERED') throw new HttpError(409, 'Only pending, delivered or cancelled orders can be deleted');
     if (order.status === 'PENDING') {
       for (const item of order.items) await tx.variant.update({ where: { id: item.variantId }, data: { stock: { increment: item.quantity } } });
     }

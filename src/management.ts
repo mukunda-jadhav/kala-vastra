@@ -7,20 +7,20 @@ import { HttpError, imageUrl, money, totals, productInput, variantInput, validat
 export const management = Router();
 management.use(authenticate, admin);
 management.get('/dashboard', async (_req, res) => {
-  const [orders, customers, variants, products, subscribers] = await Promise.all([db.order.findMany({ include: { items: true }, orderBy: { createdAt: 'desc' } }), db.user.count({ where: { role: 'CUSTOMER', active: true, isGuest: false } }), db.variant.findMany({ where: { active: true, product: { active: true }, stock: { lte: 5 } }, include: { product: true } }), db.product.count({ where: { active: true } }), db.subscriber.count()]);
+  const [orders, customers, variants, products, subscribers] = await Promise.all([db.order.findMany({ where:{deletedAt:null}, include: { items: true }, orderBy: { createdAt: 'desc' } }), db.user.count({ where: { role: 'CUSTOMER', active: true, isGuest: false } }), db.variant.findMany({ where: { active: true, product: { active: true }, stock: { lte: 5 } }, include: { product: true } }), db.product.count({ where: { active: true } }), db.subscriber.count()]);
   const valid = orders.filter(o => !o.paymentTest&&o.status !== 'CANCELLED'&&(o.paymentMethod==='COD'||o.paymentStatus==='PAID'));
   const top: Record<string, { title: string; quantity: number; revenue: number }> = {};
   for (const o of valid) for (const i of o.items) { top[i.variantId] ??= { title: i.title, quantity: 0, revenue: 0 }; top[i.variantId].quantity += i.quantity; top[i.variantId].revenue += i.unitPrice*i.quantity; }
   const daily = Array.from({ length: 14 }, (_, i) => { const date = new Date(); date.setUTCDate(date.getUTCDate()-13+i); const key = date.toISOString().slice(0,10); return { date: key, total: valid.filter(o => o.createdAt.toISOString().startsWith(key)).reduce((s,o) => s+o.total,0) }; });
   res.json({ sales: valid.reduce((s,o) => s+o.total,0), orderCount: orders.length, customers, products, subscribers, lowStock: variants, recentOrders: orders.slice(0,6), topProducts: Object.values(top).sort((a,b) => b.quantity-a.quantity).slice(0,5), daily });
 });
-management.get('/products', async (_req, res) => res.json(await db.product.findMany({ include: { variants: true, category: true }, orderBy: { createdAt: 'desc' } })));
+management.get('/products', async (_req, res) => res.json(await db.product.findMany({ where:{deletedAt:null}, include: { variants: true, category: true }, orderBy: { createdAt: 'desc' } })));
 management.put('/products/:id', async (req,res) => {
   const { variants,...data }=productInput.extend({variants:z.array(variantInput.extend({id:z.string().optional()})).min(1).max(100)}).parse(req.body);
   variants.forEach(validateVariantPrice);
   res.json(await transaction(async tx=>{
     const productId=String(req.params.id);
-    await tx.product.update({where:{id:productId},data});
+    await tx.product.update({where:{id:productId,deletedAt:null},data});
     for(const {id,...variant} of variants){if(id)await tx.variant.update({where:{id,productId},data:variant});else await tx.variant.create({data:{...variant,productId}});}
     return tx.product.findUnique({where:{id:productId},include:{variants:true}});
   }));
@@ -33,7 +33,7 @@ management.patch('/categories/:id', async (req, res) => {
   res.json(await db.category.update({ where: { id }, data }));
 });
 management.delete('/categories/:id', async (req, res) => { await db.category.delete({ where: { id: String(req.params.id) } }); res.status(204).end(); });
-management.get('/customers', async (_req, res) => { const users = await db.user.findMany({ where: { role: 'CUSTOMER', isGuest: false }, select: { id: true, name: true, email: true, active: true, createdAt: true, orders: { include: { items: true } } }, orderBy: { createdAt: 'desc' } }); res.json(users); });
+management.get('/customers', async (_req, res) => { const users = await db.user.findMany({ where: { role: 'CUSTOMER', isGuest: false }, select: { id: true, name: true, email: true, active: true, createdAt: true, orders: { where:{deletedAt:null}, include: { items: true } } }, orderBy: { createdAt: 'desc' } }); res.json(users); });
 management.patch('/customers/:id', async (req, res) => { const data = z.object({ active: z.boolean() }).strict().parse(req.body); res.json(await db.user.update({ where: { id: String(req.params.id), role: 'CUSTOMER' }, data, select: { id: true, active: true } })); });
 const couponInput = z.object({ code: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]+$/).max(50), type: z.enum(['PERCENT','FLAT']), value: money, minimumSpend: money, startsAt: z.coerce.date(), expiresAt: z.coerce.date(), maxUses: z.number().int().min(1).nullable(), active: z.boolean() }).strict().refine(c => c.expiresAt > c.startsAt && (c.type !== 'PERCENT' || c.value <= 100), 'Check dates and percentage');
 management.get('/coupons', async (_req,res) => res.json(await db.coupon.findMany({ orderBy: { expiresAt: 'desc' } })));

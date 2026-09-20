@@ -77,6 +77,7 @@ model Product {
   images      String[]
   active      Boolean   @default(true)
   paymentPolicy String @default("COD_ONLY")
+  deletedAt DateTime?
   categoryId  String
   category    Category  @relation(fields: [categoryId], references: [id])
   variants    Variant[]
@@ -119,6 +120,7 @@ model Order {
   paymentExpiresAt DateTime?
   paymentTest Boolean @default(false)
   refundRequired Boolean @default(false)
+  deletedAt DateTime?
   currency        String        @default("INR")
   subtotal        Int
   discount        Int           @default(0)

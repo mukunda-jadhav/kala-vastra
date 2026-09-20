@@ -21,7 +21,7 @@ export async function recordCaptured(payment:GatewayPayment){
   assertCaptured(payment,order);
   if(order.razorpayPaymentId&&order.razorpayPaymentId!==payment.id)throw new HttpError(409,'A different payment is already recorded');
   if(order.paymentStatus==='REFUNDED')return order;
-  return tx.order.update({where:{id:order.id},data:{paymentStatus:'PAID',razorpayPaymentId:payment.id,refundRequired:order.refundRequired||order.status==='CANCELLED'}});
+  return tx.order.update({where:{id:order.id},data:{paymentStatus:'PAID',razorpayPaymentId:payment.id,...(order.deletedAt&&order.paymentStatus!=='PAID'?{deletedAt:null}:{}),refundRequired:order.refundRequired||order.status==='CANCELLED'}});
  });
 }
 export async function recordRefund(payment:GatewayPayment){
