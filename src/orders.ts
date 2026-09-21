@@ -1,3 +1,4 @@
+import {reconcile} from './payments.js';
 import {allowsPayment,razorpayConfig} from './payment-domain.js';
 import { Router } from 'express';
 import { createHash } from 'node:crypto';
@@ -5,10 +6,10 @@ import { z } from 'zod';
 import { emailEnabled } from './email-auth.js';
 import { db, transaction } from './db.js';
 import { authenticate, admin } from './auth.js';
-import { HttpError, orderInput, totals, canTransition } from './domain.js';
+import { HttpError, orderInput, totals, canTransition, assertServiceable } from './domain.js';
 export const orders = Router();
 orders.use(authenticate);
-const statuses = z.enum(['PENDING','SHIPPED','DELIVERED','CANCELLED']);
+const statuses = z.enum(['PENDING','SHIPPED','DELIVERED','CANCELLED','RETURNING','RETURNED']);
 orders.post('/', async (req, res) => {
   const input = orderInput.parse(req.body);
   const key = z.string().min(8).max(100).parse(req.get('Idempotency-Key'));
@@ -29,6 +30,8 @@ orders.post('/', async (req, res) => {
     }
     const settings = await tx.storeSettings.findUnique({ where: { id: 'default' } });
     if (!settings) throw new HttpError(503, 'Store settings must be configured');
+    assertServiceable(input.shippingAddress.postalCode,settings.deliveryPostalCodes,settings.deliveryAllIndia);
+    if(input.paymentMethod==='COD'&&!settings.codPostalCodes.includes(input.shippingAddress.postalCode))throw new HttpError(400,'Cash on delivery is not available for this PIN code. Choose online payment.');
     if(input.paymentMethod==='RAZORPAY'&&settings.currency!=='INR')throw new HttpError(400,'Online payments currently support INR only');
     const items = [];
     for (const item of input.items) {
@@ -69,20 +72,29 @@ orders.get('/:id', async (req, res) => {
   if (!order) throw new HttpError(404, 'Order not found'); res.json(order);
 });
 orders.patch('/:id/status', async (req, res) => {
-  const input = z.object({ status: statuses, trackingNumber: z.string().trim().min(1).max(120).optional() }).strict().parse(req.body);
+  const input = z.object({ status: statuses, trackingNumber: z.string().trim().min(1).max(120).optional(), returnReason:z.string().trim().min(3).max(1000).optional(), restock:z.boolean().optional() }).strict().parse(req.body);
   const isAdmin = req.user!.role === 'ADMIN';
-  if (!isAdmin && (input.status !== 'CANCELLED' || input.trackingNumber !== undefined)) throw new HttpError(403, 'Customers can only cancel their own pending orders');
+  if (!isAdmin && (input.status !== 'CANCELLED' || input.trackingNumber !== undefined || input.returnReason!==undefined || input.restock!==undefined)) throw new HttpError(403, 'Customers can only cancel their own pending orders');
+  if(isAdmin&&input.status==='SHIPPED'){
+    const existing=await db.order.findFirst({where:{id:String(req.params.id),deletedAt:null}});
+    if(existing?.paymentMethod==='RAZORPAY')await reconcile(existing);
+  }
   res.json(await transaction(async tx => {
     const order = await tx.order.findFirst({ where: { id: String(req.params.id), deletedAt: null, userId: isAdmin ? undefined : req.user!.id }, include: { items: true } });
     if (!order) throw new HttpError(404, 'Order not found');
     if (!canTransition(order.status, input.status)) throw new HttpError(409, 'Invalid order status transition');
     if(input.status==='SHIPPED'&&order.paymentMethod==='RAZORPAY'&&(order.paymentStatus!=='PAID'||order.paymentTest||order.refundRequired))throw new HttpError(409,'Only verified live online payments can be shipped');
+    if(input.status==='RETURNING'&&!input.returnReason)throw new HttpError(400,'Give a return or refused-delivery reason');
+    if(input.status==='RETURNED'&&input.restock===undefined)throw new HttpError(400,'Confirm whether the received items can be restocked');
+    if(input.status!=='RETURNED'&&input.restock!==undefined)throw new HttpError(400,'Restock only after a return is received');
     if (input.status === 'SHIPPED' && !input.trackingNumber) throw new HttpError(400, 'Tracking number required');
     if (input.status === 'CANCELLED') {
       for (const item of order.items) await tx.variant.update({ where: { id: item.variantId }, data: { stock: { increment: item.quantity } } });
       if (order.couponId) await tx.coupon.update({ where: { id: order.couponId }, data: { usedCount: { decrement: 1 } } });
     }
-    return tx.order.update({ where: { id: order.id }, data: {...input,...(input.status==='CANCELLED'&&order.paymentMethod==='RAZORPAY'&&order.paymentStatus==='PAID'?{refundRequired:true}:{})}, include: { items: true } });
+    if(input.status==='RETURNED'&&input.restock){for(const item of order.items)await tx.variant.update({where:{id:item.variantId},data:{stock:{increment:item.quantity}}});}
+    const {restock,...statusData}=input;
+    return tx.order.update({where:{id:order.id},data:{...statusData,...(input.status==='RETURNED'?{returnRestocked:restock}:{}),...(['CANCELLED','RETURNING','RETURNED'].includes(input.status)&&['PAID','PARTIALLY_REFUNDED'].includes(order.paymentStatus)?{refundRequired:true}:{})},include:{items:true}});
   }));
 });
 orders.delete('/:id', admin, async (req, res) => {
@@ -91,23 +103,26 @@ orders.delete('/:id', admin, async (req, res) => {
     const order = await tx.order.findUnique({ where: { id: String(req.params.id) }, include: { items: true } });
     if (!order) throw new HttpError(404, 'Order not found');
     if(order.deletedAt)throw new HttpError(404,'Order not found');
-    if(order.status==='CANCELLED'){
-      if(order.paymentMethod==='RAZORPAY'&&!order.paymentTest&&order.refundRequired)throw new HttpError(409,'Complete the outstanding refund before deleting this order.');
-      await tx.order.update({where:{id:order.id},data:{deletedAt:new Date()}});
-      return; // Cancellation already returned inventory and released the coupon.
+    if(!['CANCELLED','PENDING','DELIVERED','RETURNED'].includes(order.status))throw new HttpError(409,'Finish or cancel the order before archiving it');
+    if(order.refundRequired&&!order.paymentTest)throw new HttpError(409,'Complete the outstanding refund before archiving this order');
+    if(order.paymentMethod==='RAZORPAY'&&order.status==='PENDING')throw new HttpError(409,'Cancel the online order before archiving it');
+    if(order.status==='PENDING'){
+     for(const item of order.items)await tx.variant.update({where:{id:item.variantId},data:{stock:{increment:item.quantity}}});
+     if(order.couponId)await tx.coupon.updateMany({where:{id:order.couponId,usedCount:{gt:0}},data:{usedCount:{decrement:1}}});
     }
-    if(order.paymentMethod==='RAZORPAY')throw new HttpError(409,'Cancel the online order before deleting it.');
-    if (order.status !== 'PENDING' && order.status !== 'DELIVERED') throw new HttpError(409, 'Only pending, delivered or cancelled orders can be deleted');
-    if (order.status === 'PENDING') {
-      for (const item of order.items) await tx.variant.update({ where: { id: item.variantId }, data: { stock: { increment: item.quantity } } });
-    }
-    if (order.couponId) await tx.coupon.updateMany({ where: { id: order.couponId, usedCount: { gt: 0 } }, data: { usedCount: { decrement: 1 } } });
-    await tx.orderItem.deleteMany({ where: { orderId: order.id } });
-    await tx.order.delete({ where: { id: order.id } });
+    // Completed sales retain their revenue, invoice data and consumed coupon usage.
+    await tx.order.update({where:{id:order.id},data:{deletedAt:new Date(),...(order.status==='PENDING'?{status:'CANCELLED'}:{})}});
   });
   res.status(204).end();
 });
 orders.patch('/:id/payment', admin, async (req,res)=>{
   z.object({collected:z.literal(true)}).strict().parse(req.body);
   res.json(await transaction(async tx=>{const order=await tx.order.findUnique({where:{id:String(req.params.id)}});if(!order)throw new HttpError(404,'Order not found');if(order.status!=='DELIVERED'||order.paymentMethod!=='COD')throw new HttpError(409,'Record COD collection only after delivery');return tx.order.update({where:{id:order.id},data:{paymentStatus:'PAID'}});}));
+});
+
+orders.post('/:id/cod-refund',admin,async(req,res)=>{
+ z.object({confirm:z.literal(true)}).strict().parse(req.body);
+ res.json(await transaction(async tx=>{const order=await tx.order.findUniqueOrThrow({where:{id:String(req.params.id)}});
+ if(order.paymentMethod!=='COD'||order.status!=='RETURNED'||order.paymentStatus!=='PAID'||!order.refundRequired)throw new HttpError(409,'Only record a completed COD refund for a paid returned order');
+ return tx.order.update({where:{id:order.id},data:{paymentStatus:'REFUNDED',amountRefunded:order.total,refundRequired:false}});}));
 });

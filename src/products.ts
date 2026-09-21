@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { Prisma } from '@prisma/client';
-import { db } from './db.js';
+import { db, transaction } from './db.js';
 import { authenticate, admin } from './auth.js';
 import { productInput, variantInput, HttpError, validateVariantPrice } from './domain.js';
 export const products = Router();
@@ -12,7 +12,7 @@ products.get('/', async (req, res) => {
     let all=await db.product.findMany({where,orderBy:{createdAt:'desc'},include:{variants:{where:{active:true}},category:true}});
     if(q.sale==='true')all=all.filter(p=>p.variants.some(v=>v.compareAtPrice!==null&&v.compareAtPrice>v.price));
     if(q.sort==='low'||q.sort==='high')all.sort((a,b)=>(Math.min(...a.variants.map(v=>v.price))-Math.min(...b.variants.map(v=>v.price)))*(q.sort==='low'?1:-1));
-    if(q.sort==='popular'){const sales=await db.orderItem.groupBy({by:['variantId'],where:{order:{status:{not:'CANCELLED'}}},_sum:{quantity:true}});const counts=new Map(sales.map(s=>[s.variantId,s._sum.quantity??0]));all.sort((a,b)=>b.variants.reduce((s,v)=>s+(counts.get(v.id)??0),0)-a.variants.reduce((s,v)=>s+(counts.get(v.id)??0),0));}
+    if(q.sort==='popular'){const sales=await db.orderItem.groupBy({by:['variantId'],where:{order:{paymentTest:false,paymentStatus:'PAID',status:{in:['PENDING','SHIPPED','DELIVERED']}}},_sum:{quantity:true}});const counts=new Map(sales.map(s=>[s.variantId,s._sum.quantity??0]));all.sort((a,b)=>b.variants.reduce((s,v)=>s+(counts.get(v.id)??0),0)-a.variants.reduce((s,v)=>s+(counts.get(v.id)??0),0));}
     res.json({data:all.slice((q.page-1)*q.limit,q.page*q.limit),total:all.length,page:q.page,limit:q.limit});return;
   }
   const [data, total] = await Promise.all([db.product.findMany({ where, skip: (q.page-1)*q.limit, take: q.limit, orderBy: { createdAt: 'desc' }, include: { variants: { where: { active: true } }, category: true } }), db.product.count({ where })]);
@@ -30,4 +30,10 @@ products.post('/', authenticate, admin, async (req, res) => {
 products.patch('/:id', authenticate, admin, async (req, res) => { res.json(await db.product.update({ where: { id: String(req.params.id), deletedAt:null }, data: productInput.partial().parse(req.body) })); });
 products.delete('/:id', authenticate, admin, async (req, res) => { await db.product.update({ where: { id: String(req.params.id) }, data: { active: false, deletedAt:new Date(), variants:{updateMany:{where:{},data:{active:false}}} } }); res.status(204).end(); });
 products.post('/:id/variants', authenticate, admin, async (req, res) => { const data=variantInput.parse(req.body);validateVariantPrice(data);res.status(201).json(await db.variant.create({ data: { ...data, productId: String(req.params.id) } })); });
-products.patch('/:id/variants/:variantId', authenticate, admin, async (req, res) => { const data=variantInput.partial().parse(req.body);const where={ id: String(req.params.variantId), productId: String(req.params.id) };const previous=await db.variant.findUniqueOrThrow({where});validateVariantPrice({...previous,...data});res.json(await db.variant.update({ where, data })); });
+products.patch('/:id/variants/:variantId', authenticate, admin, async (req, res) => {
+ const {expectedStock,...data}=variantInput.partial().extend({expectedStock:z.number().int().min(0).optional()}).parse(req.body);
+ res.json(await transaction(async tx=>{const where={id:String(req.params.variantId),productId:String(req.params.id)};
+ const previous=await tx.variant.findUniqueOrThrow({where});validateVariantPrice({...previous,...data});
+ if(data.stock!==undefined){if(expectedStock===undefined||previous.stock!==expectedStock)throw new HttpError(409,'Stock changed. Refresh inventory and try again.');}
+ return tx.variant.update({where,data});}));
+});

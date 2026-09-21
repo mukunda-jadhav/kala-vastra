@@ -20,23 +20,28 @@ export async function recordCaptured(payment:GatewayPayment){
   if(!order)throw new HttpError(404,'Payment order not found');
   assertCaptured(payment,order);
   if(order.razorpayPaymentId&&order.razorpayPaymentId!==payment.id)throw new HttpError(409,'A different payment is already recorded');
-  if(order.paymentStatus==='REFUNDED')return order;
-  return tx.order.update({where:{id:order.id},data:{paymentStatus:'PAID',razorpayPaymentId:payment.id,...(order.deletedAt&&order.paymentStatus!=='PAID'?{deletedAt:null}:{}),refundRequired:order.refundRequired||order.status==='CANCELLED'}});
+  if(order.amountRefunded>0||order.paymentStatus==='REFUNDED')return order;
+  return tx.order.update({where:{id:order.id},data:{paymentStatus:'PAID',razorpayPaymentId:payment.id,...(order.deletedAt&&order.paymentStatus!=='PAID'?{deletedAt:null}:{}),refundRequired:order.refundRequired||['CANCELLED','RETURNING','RETURNED'].includes(order.status)}});
  });
 }
 export async function recordRefund(payment:GatewayPayment){
  return transaction(async tx=>{
-  const order=await tx.order.findUnique({where:{razorpayOrderId:payment.order_id}});
-  if(!order||order.razorpayPaymentId!==payment.id||payment.amount!==order.total||payment.currency!==order.currency)throw new HttpError(409,'Refund does not match this order');
-  if(payment.status!=='refunded'||payment.amount_refunded!==order.total)throw new HttpError(409,'Full refund not confirmed; check Razorpay dashboard');
-  return tx.order.update({where:{id:order.id},data:{paymentStatus:'REFUNDED',refundRequired:false}});
+  const order=await tx.order.findUnique({where:{razorpayOrderId:payment.order_id},include:{items:true}});
+  if(!order||(order.razorpayPaymentId&&order.razorpayPaymentId!==payment.id)||payment.amount!==order.total||payment.currency!==order.currency)throw new HttpError(409,'Refund does not match this order');
+  const amount=payment.amount_refunded??0;
+  if(!Number.isInteger(amount)||amount<=0||amount>order.total||!['captured','refunded'].includes(payment.status))throw new HttpError(409,'Refund not confirmed; check Razorpay dashboard');
+  if(amount<order.amountRefunded)return order;
+  const cancel=amount===order.total&&order.status==='PENDING';
+  if(cancel){for(const line of order.items)await tx.variant.update({where:{id:line.variantId},data:{stock:{increment:line.quantity}}});if(order.couponId)await tx.coupon.update({where:{id:order.couponId},data:{usedCount:{decrement:1}}});}
+  return tx.order.update({where:{id:order.id},data:{razorpayPaymentId:payment.id,...(cancel?{status:'CANCELLED'}:{}),amountRefunded:amount,paymentStatus:amount===order.total?'REFUNDED':'PARTIALLY_REFUNDED',refundRequired:amount<order.total,deletedAt:order.deletedAt&&amount>order.amountRefunded?null:order.deletedAt}});
  });
 }
-async function reconcile(order:{id:string;razorpayOrderId:string|null;paymentTest:boolean}){
+export async function reconcile(order:{id:string;razorpayOrderId:string|null;paymentTest:boolean}){
  if(!order.razorpayOrderId)return;
  if(order.paymentTest!==razorpayConfig().test)throw new HttpError(409,'This order belongs to a different Razorpay mode');
  const result=await gateway<{items:unknown[]}>(`orders/${encodeURIComponent(order.razorpayOrderId)}/payments`);
- for(const item of result.items){const p=paymentSchema.parse(item);if(p.status==='refunded'){await recordRefund(p);return;}if(p.status==='captured'&&p.captured){await recordCaptured(p);return;}}
+ for(const item of result.items){const p=paymentSchema.parse(item);if((p.amount_refunded??0)>0||p.status==='refunded'){await recordRefund(p);return;}if(p.status==='captured'&&p.captured){await recordCaptured(p);return;}}
+ const local=await db.order.findUnique({where:{id:order.id}});if(local?.paymentStatus==='PAID')throw new HttpError(503,'Unable to independently confirm payment. Do not dispatch yet.');
 }
 export const paymentWebhook:RequestHandler=async(req,res)=>{
  const secret=process.env.RAZORPAY_WEBHOOK_SECRET;
@@ -47,7 +52,12 @@ export const paymentWebhook:RequestHandler=async(req,res)=>{
   const payload=z.object({payment:z.object({entity:paymentSchema})}).parse(event.payload);
   // Fetch independently; browser callbacks and webhook data never set PAID by themselves.
   const p=paymentSchema.parse(await gateway(`payments/${payload.payment.entity.id}`));
-  await recordCaptured(p);
+  if((p.amount_refunded??0)>0)await recordRefund(p);else await recordCaptured(p);
+ }else if(['refund.created','refund.processed','refund.failed'].includes(event.event)){
+  const payload=z.object({refund:z.object({entity:z.object({payment_id:z.string().regex(/^pay_[A-Za-z0-9]+$/)})})}).parse(event.payload);
+  const p=paymentSchema.parse(await gateway(`payments/${payload.refund.entity.payment_id}`));
+  if((p.amount_refunded??0)>0)await recordRefund(p);
+  else if(event.event==='refund.created')await db.order.updateMany({where:{razorpayPaymentId:p.id,razorpayOrderId:p.order_id,total:p.amount,currency:p.currency},data:{refundRequired:true}});
  }
  res.json({received:true});
 };
@@ -89,18 +99,20 @@ payments.post('/:id/check',async(req,res)=>{
 });
 let sweeping=false;
 export async function expirePayments(){
- if(sweeping||!razorpayConfig().enabled)return;sweeping=true;
+ if(sweeping)return;sweeping=true;
  try{
-  const due=await db.order.findMany({where:{paymentMethod:'RAZORPAY',status:'PENDING',paymentStatus:'UNPAID',paymentExpiresAt:{lt:new Date()}},take:25});
-  for(const item of due){try{
-   await reconcile(item);
-   await transaction(async tx=>{
-    const order=await tx.order.findUnique({where:{id:item.id},include:{items:true}});
-    if(!order||order.status!=='PENDING'||order.paymentStatus!=='UNPAID')return;
-    for(const line of order.items)await tx.variant.update({where:{id:line.variantId},data:{stock:{increment:line.quantity}}});
-    if(order.couponId)await tx.coupon.update({where:{id:order.couponId},data:{usedCount:{decrement:1}}});
-    await tx.order.update({where:{id:order.id},data:{status:'CANCELLED'}});
-   });
-  }catch{console.warn('Payment reconciliation pending; stock reservation retained');}}
+  // Expiry releases stock even when the provider is down or test/live keys changed.
+  // Any later capture keeps the order cancelled and requires a refund.
+  const due=await db.order.findMany({where:{paymentMethod:'RAZORPAY',status:'PENDING',paymentStatus:'UNPAID',paymentExpiresAt:{lt:new Date()}},orderBy:{paymentExpiresAt:'asc'},take:100});
+  for(const item of due)await transaction(async tx=>{
+   const order=await tx.order.findUnique({where:{id:item.id},include:{items:true}});
+   if(!order||order.status!=='PENDING'||order.paymentStatus!=='UNPAID')return;
+   for(const line of order.items)await tx.variant.update({where:{id:line.variantId},data:{stock:{increment:line.quantity}}});
+   if(order.couponId)await tx.coupon.update({where:{id:order.couponId},data:{usedCount:{decrement:1}}});
+   await tx.order.update({where:{id:order.id},data:{status:'CANCELLED'}});
+  });
+  if(!razorpayConfig().configured)return;
+  const candidates=await db.order.findMany({where:{paymentMethod:'RAZORPAY',razorpayOrderId:{not:null},paymentTest:razorpayConfig().test,paymentStatus:{not:'REFUNDED'},OR:[{paymentCheckedAt:null},{paymentCheckedAt:{lt:new Date(Date.now()-60*60*1000)}}]},orderBy:{paymentCheckedAt:{sort:'asc',nulls:'first'}},take:10});
+  for(const order of candidates){await db.order.update({where:{id:order.id},data:{paymentCheckedAt:new Date()}});try{await reconcile(order);}catch{console.warn('Payment check will retry; dispatch requires a fresh check');}}
  }finally{sweeping=false;}
 }

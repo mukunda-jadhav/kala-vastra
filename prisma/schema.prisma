@@ -17,12 +17,15 @@ enum OrderStatus {
   SHIPPED
   DELIVERED
   CANCELLED
+  RETURNING
+  RETURNED
 }
 
 enum PaymentStatus {
   UNPAID
   PAID
   REFUNDED
+  PARTIALLY_REFUNDED
 }
 
 enum CouponType {
@@ -120,6 +123,10 @@ model Order {
   paymentExpiresAt DateTime?
   paymentTest Boolean @default(false)
   refundRequired Boolean @default(false)
+  amountRefunded Int @default(0)
+  paymentCheckedAt DateTime?
+  returnReason String?
+  returnRestocked Boolean @default(false)
   deletedAt DateTime?
   currency        String        @default("INR")
   subtotal        Int
@@ -155,6 +162,7 @@ model OrderItem {
 }
 
 model Cart {
+  revision Int @default(0)
   id             String     @id @default(cuid())
   userId         String?    @unique
   user           User?      @relation(fields: [userId], references: [id])
@@ -189,6 +197,9 @@ model Coupon {
 }
 
 model StoreSettings {
+  deliveryPostalCodes String[] @default([])
+  deliveryAllIndia Boolean @default(true)
+  codPostalCodes String[] @default(["431109"])
   id                    String @id @default("default")
   currency              String @default("INR")
   taxBasisPoints        Int    @default(1800)

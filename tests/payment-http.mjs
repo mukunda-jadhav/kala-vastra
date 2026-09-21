@@ -1,3 +1,4 @@
+import {safetyChecks} from './safety-http-cases.mjs';
 import 'dotenv/config';
 import {PrismaClient} from '@prisma/client';
 import {createHmac,randomUUID} from 'node:crypto';
@@ -22,10 +23,11 @@ const token=u=>jwt.sign({version:0},process.env.JWT_SECRET,{subject:u.id,issuer:
 async function call(path,{user=customer,method='GET',body,key,status=200,headers={}}={}){const response=await originalFetch('http://127.0.0.1:4003/api'+path,{method,headers:{'Content-Type':'application/json',...(user?{Authorization:'Bearer '+token(user)}:{}),...(key?{'Idempotency-Key':key}:{}),...headers},body:body===undefined?undefined:typeof body==='string'?body:JSON.stringify(body)});const result=response.status===204?null:await response.json();assert.equal(response.status,status,`${method} ${path}: ${JSON.stringify(result)}`);checks++;return result;}
 try{
  for(let i=0;i<30;i++){try{await originalFetch('http://127.0.0.1:4003/healthz');break;}catch{await new Promise(r=>setTimeout(r,100));}}
+ await db.storeSettings.upsert({where:{id:'default'},update:{deliveryPostalCodes:['411001'],deliveryAllIndia:false,codPostalCodes:['411001']},create:{id:'default',deliveryPostalCodes:['411001'],deliveryAllIndia:false,codPostalCodes:['411001']}});
  customer=await db.user.create({data:{email:`payment-${suffix}@example.com`,name:'Payment test',passwordHash:'unused'}});other=await db.user.create({data:{email:`other-${suffix}@example.com`,name:'Other test',passwordHash:'unused'}});admin=await db.user.create({data:{email:`admin-${suffix}@example.com`,name:'Admin test',passwordHash:'unused',role:'ADMIN'}});
  category=await db.category.create({data:{name:'Payments test',slug:'pay-'+suffix}});
  product=await db.product.create({data:{categoryId:category.id,title:'Payment test',slug:'pay-'+suffix,description:'test',fabric:'Cotton',pattern:'Solid',occasion:'Everyday',images:[],paymentPolicy:'BOTH',variants:{create:{size:'M',color:'White',sku:'pay-'+suffix,price:10000,stock:30}}},include:{variants:true}});
- const v=product.variants[0];const body={items:[{variantId:v.id,quantity:1}],shippingAddress:{name:'Test',email:customer.email,phone:'9999999999',line1:'Test',city:'Pune',region:'MH',postalCode:'411001',country:'IN'},paymentMethod:'RAZORPAY'};
+ const v=product.variants[0];const body={items:[{variantId:v.id,quantity:1}],shippingAddress:{name:'Test',email:customer.email,phone:'9999999999',line1:'Test',city:'Pune',region:'Maharashtra',postalCode:'411001',country:'IN'},paymentMethod:'RAZORPAY'};
  const quote=await call('/quote',{method:'POST',body:{items:body.items}});assert.deepEqual(quote.paymentMethods,['COD','RAZORPAY']);
  await call(`/products/${product.id}`,{method:'PATCH',body:{paymentPolicy:'ONLINE_ONLY'},status:403});
  await call(`/products/${product.id}`,{user:admin,method:'PATCH',body:{paymentPolicy:'ONLINE_ONLY'}});
@@ -74,6 +76,7 @@ try{
  const visible=await call(`/orders/${late.id}`,{user:admin});assert.equal(visible.refundRequired,true);assert.equal(visible.deletedAt,null);
  await db.order.update({where:{id:late.id},data:{paymentTest:false}});
  await call(`/orders/${late.id}`,{user:admin,method:'DELETE',body:{confirm:true},status:409});
+ await safetyChecks({db,call,body,v,product,customer,admin,suffix,remotePayments,remoteOrders,expirePayments});
  await call(`/products/${product.id}`,{method:'DELETE',status:403});
  await call(`/products/${product.id}`,{user:admin,method:'DELETE',status:204});
  await call(`/products/${product.id}`,{status:404});
@@ -81,5 +84,5 @@ try{
  assert.ok((await db.product.findUnique({where:{id:product.id}})).deletedAt);
  console.log(`PASS: ${checks} HTTP payment/deletion checks plus concurrency, stock restoration and refund assertions`);
 }catch(e){console.error(e);process.exitCode=1;}finally{
- const ids=[customer?.id,other?.id,admin?.id].filter(Boolean);await db.orderItem.deleteMany({where:{order:{userId:{in:ids}}}});await db.order.deleteMany({where:{userId:{in:ids}}});if(product){await db.variant.deleteMany({where:{productId:product.id}});await db.product.delete({where:{id:product.id}});}if(category)await db.category.delete({where:{id:category.id}});await db.user.deleteMany({where:{id:{in:ids}}});await db.$disconnect();process.exit(process.exitCode??0);
+ const ids=[customer?.id,other?.id,admin?.id].filter(Boolean);await db.cartItem.deleteMany({where:{cart:{userId:{in:ids}}}});await db.cart.deleteMany({where:{userId:{in:ids}}});await db.orderItem.deleteMany({where:{order:{userId:{in:ids}}}});await db.order.deleteMany({where:{userId:{in:ids}}});await db.coupon.deleteMany({where:{code:'SAFETY-'+suffix.toUpperCase()}});if(product){await db.variant.deleteMany({where:{productId:product.id}});await db.product.delete({where:{id:product.id}});}if(category)await db.category.delete({where:{id:category.id}});await db.user.deleteMany({where:{id:{in:ids}}});await db.$disconnect();process.exit(process.exitCode??0);
 }
