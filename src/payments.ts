@@ -62,13 +62,15 @@ export const paymentWebhook:RequestHandler=async(req,res)=>{
  res.json({received:true});
 };
 export const payments=Router();
-payments.get('/config',(_req,res)=>{const c=razorpayConfig();res.json({enabled:c.enabled,test:c.test});});
+payments.get('/config',async(_req,res)=>{const c=razorpayConfig();const settings=await db.storeSettings.findUnique({where:{id:'default'}});res.json({enabled:!!settings?.onlinePaymentsEnabled&&c.enabled,test:c.test});});
 payments.use(authenticate,rateLimit({windowMs:60000,limit:30}));
 payments.post('/:id/session',async(req,res)=>{
  const config=razorpayConfig();if(!config.enabled)throw new HttpError(503,'Online payments are currently unavailable');
  // Serialize session creation; the stable receipt recovers a successful API call after a lost response.
  const order=await db.$transaction(async tx=>{
   const id=String(req.params.id);await tx.$queryRaw`SELECT "id" FROM "Order" WHERE "id"=${id} FOR UPDATE`;
+  const settings=await tx.storeSettings.findUnique({where:{id:'default'}});
+  if(!settings?.onlinePaymentsEnabled)throw new HttpError(503,'Online payments are temporarily disabled. Existing payments can still be checked.');
   const order=await tx.order.findFirst({where:{id,userId:req.user!.id}});
   if(!order)throw new HttpError(404,'Order not found');
   if(order.paymentMethod!=='RAZORPAY'||order.status!=='PENDING'||order.paymentStatus!=='UNPAID')throw new HttpError(409,'This order cannot accept payment');

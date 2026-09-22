@@ -59,5 +59,25 @@ export async function safetyChecks({db,call,body,v,product,customer,admin,suffix
  await call(`/orders/${online.id}/status`,{user:admin,method:'PATCH',body:{status:'SHIPPED',trackingNumber:'BLOCKED'},status:409});
  await webhook(online.total);assert.equal((await db.order.findUniqueOrThrow({where:{id:online.id}})).paymentStatus,'REFUNDED');
  process.env.RAZORPAY_KEY_ID='rzp_test_mock';
+ const switchOrder=await call('/orders',{method:'POST',body,key:'switch-'+suffix,status:201});
+ const switchSession=await call(`/payments/${switchOrder.id}/session`,{method:'POST',body:{}});
+ await call('/admin/settings',{method:'PATCH',body:{onlinePaymentsEnabled:false},status:403});
+ await call('/admin/settings',{user:admin,method:'PATCH',body:{onlinePaymentsEnabled:false}});
+ assert.equal((await call('/payments/config')).enabled,false);
+ assert.equal((await call('/admin/integrations',{user:admin})).onlinePayments,false);
+ assert.deepEqual((await call('/quote',{method:'POST',body:{items:body.items}})).paymentMethods,['COD']);
+ await call('/orders',{method:'POST',body,key:'disabled-'+suffix,status:503});
+ await call(`/payments/${switchOrder.id}/session`,{method:'POST',body:{},status:503});
+ const switchPay={id:'pay_switch',order_id:switchSession.orderId,amount:switchOrder.total,currency:'INR',captured:true,status:'captured',amount_refunded:0};remotePayments.set(switchPay.id,switchPay);
+ const switchRaw=JSON.stringify({event:'payment.captured',payload:{payment:{entity:switchPay}}});
+ await call('/payments/webhook',{user:null,method:'POST',body:switchRaw,headers:{'x-razorpay-signature':createHmac('sha256','mock-webhook').update(switchRaw).digest('hex')}});
+ assert.equal((await call(`/payments/${switchOrder.id}/check`,{method:'POST',body:{}})).paymentStatus,'PAID');
+ const codWhileOff=await call('/orders',{method:'POST',body:codBody,key:'cod-switch-'+suffix,status:201});assert.equal(codWhileOff.paymentMethod,'COD');
+ await call(`/products/${product.id}`,{user:admin,method:'PATCH',body:{paymentPolicy:'ONLINE_ONLY'}});
+ assert.deepEqual((await call('/quote',{method:'POST',body:{items:body.items}})).paymentMethods,[]);
+ await call(`/products/${product.id}`,{user:admin,method:'PATCH',body:{paymentPolicy:'BOTH'}});
+ await call('/admin/settings',{user:admin,method:'PATCH',body:{onlinePaymentsEnabled:true}});
+ assert.equal((await call('/payments/config')).enabled,true);
+ process.env.RAZORPAY_ENABLED='false';assert.equal((await call('/payments/config')).enabled,false);process.env.RAZORPAY_ENABLED='true';
  console.log('Safety regression cases passed');
 }

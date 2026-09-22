@@ -17,3 +17,5 @@ Archive hides an order from lists while retaining financial records. Completed-o
 Stock editors reject stale inventory snapshots. Reload and reapply edits if a customer purchased an item while you were editing.
 
 Tests: `npm test`, `npm run typecheck:ui`, `npm run build`, and `node tests/run-isolated-safety.mjs`. The isolated suite requires a local PostgreSQL connection in .env and creates/drops its own temporary database; it refuses remote databases.
+
+Admin → Store settings → Connected services → Online payments controls new online orders and payment sessions. Click the switch and Save settings. Valid Razorpay configuration is still required to enable payments. Existing payment verification, webhook processing, refunds and expiry continue when the switch is off. An already-open gateway checkout cannot be revoked by this switch.

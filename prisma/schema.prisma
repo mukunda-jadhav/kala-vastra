@@ -197,6 +197,7 @@ model Coupon {
 }
 
 model StoreSettings {
+  onlinePaymentsEnabled Boolean @default(true)
   deliveryPostalCodes String[] @default([])
   deliveryAllIndia Boolean @default(true)
   codPostalCodes String[] @default(["431109"])
