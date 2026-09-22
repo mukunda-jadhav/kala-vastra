@@ -6,10 +6,11 @@ export async function safetyChecks({db,call,body,v,product,customer,admin,suffix
  await call('/delivery/411001');await call('/delivery/411002',{status:400});
  await call('/orders',{method:'POST',body:{...codBody,shippingAddress:{...body.shippingAddress,postalCode:'411002'}},key:'unsupported-'+suffix,status:400});
  await db.storeSettings.update({where:{id:'default'},data:{deliveryAllIndia:true,codPostalCodes:['431109']}});
- const national=await call('/quote',{method:'POST',body:{items:body.items,postalCode:'411001'}});assert.deepEqual(national.paymentMethods,['RAZORPAY']);
+ const national=await call('/quote',{method:'POST',body:{items:body.items,postalCode:'411001'}});assert.deepEqual(national.paymentMethods,['COD','RAZORPAY']);
  const local=await call('/quote',{method:'POST',body:{items:body.items,postalCode:'431109'}});assert.deepEqual(local.paymentMethods,['COD','RAZORPAY']);
- await call('/orders',{method:'POST',body:codBody,key:'cod-area-'+suffix,status:400});
- await call('/delivery/110001');
+ const nationwideCod=await call('/orders',{method:'POST',body:codBody,key:'cod-area-'+suffix,status:201});
+ await call(`/orders/${nationwideCod.id}/status`,{method:'PATCH',body:{status:'CANCELLED'}});
+ assert.equal((await call('/delivery/110001')).codAvailable,true);
  await db.storeSettings.update({where:{id:'default'},data:{deliveryAllIndia:false,codPostalCodes:['411001']}});
  const salesBefore=(await call('/admin/dashboard',{user:admin})).sales;
  const coupon=await db.coupon.create({data:{code:'SAFETY-'+suffix.toUpperCase(),type:'FLAT',value:100,minimumSpend:0,startsAt:new Date(0),expiresAt:new Date(Date.now()+86400000),maxUses:1}});

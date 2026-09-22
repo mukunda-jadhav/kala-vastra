@@ -31,7 +31,6 @@ orders.post('/', async (req, res) => {
     const settings = await tx.storeSettings.findUnique({ where: { id: 'default' } });
     if (!settings) throw new HttpError(503, 'Store settings must be configured');
     assertServiceable(input.shippingAddress.postalCode,settings.deliveryPostalCodes,settings.deliveryAllIndia);
-    if(input.paymentMethod==='COD'&&!settings.codPostalCodes.includes(input.shippingAddress.postalCode))throw new HttpError(400,'Cash on delivery is not available for this PIN code. Choose online payment.');
     if(input.paymentMethod==='RAZORPAY'&&settings.currency!=='INR')throw new HttpError(400,'Online payments currently support INR only');
     const items = [];
     for (const item of input.items) {

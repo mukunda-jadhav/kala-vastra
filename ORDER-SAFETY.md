@@ -1,6 +1,6 @@
 # Order safety update
 
-Delivery defaults: online ordering throughout India; COD only for PIN 431109. Existing product payment restrictions still apply. Admin → Store settings can change these rules. PIN code rules are store configuration, not a live courier coverage guarantee.
+Delivery defaults: online ordering and COD throughout India. Existing product payment restrictions still apply. Admin → Store settings can restrict overall delivery coverage. Legacy codPostalCodes values are ignored; they no longer restrict COD. PIN code rules are store configuration, not a live courier coverage guarantee.
 
 Deploy the backend and frontend together. This version adds state selection, cart revision checks and optimistic stock checks. Old frontend bundles cannot safely edit stock or save carts with the new API. Netlify production deployment was last known to be paused until 7 October; do not activate only the backend while customers still use the old frontend.
 
