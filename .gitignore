@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+ADMIN-LOGIN.txt
+*.log
+coverage/
+*firebase-adminsdk*.json
+*.service-account.json

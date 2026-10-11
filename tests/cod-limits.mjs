@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import jwt from 'jsonwebtoken';
+export async function codLimits({db,call,body,v,customer,admin,suffix}){
+ const original=await db.storeSettings.findUniqueOrThrow({where:{id:'default'}});
+ const item=await db.variant.findUniqueOrThrow({where:{id:v.id}});
+ const cod={...body,paymentMethod:'COD'};
+ const cancel=id=>call(`/orders/${id}/status`,{method:'PATCH',body:{status:'CANCELLED'}});
+ await db.storeSettings.update({where:{id:'default'},data:{taxBasisPoints:0,shippingFee:0,freeShippingThreshold:0}});
+ await db.variant.update({where:{id:v.id},data:{price:200000}});
+ const exact=await call('/orders',{method:'POST',body:cod,key:'cod-exact-'+suffix,status:201});
+ assert.equal(exact.total,200000);
+ assert.equal((await call('/orders',{method:'POST',body:cod,key:'cod-exact-'+suffix})).id,exact.id);
+ await call('/orders',{method:'POST',body:cod,key:'cod-second-'+suffix,status:409});
+ await call(`/orders/${exact.id}/status`,{user:admin,method:'PATCH',body:{status:'SHIPPED',trackingNumber:'COD-LIMIT'}});
+ await call('/orders',{method:'POST',body:cod,key:'cod-shipped-'+suffix,status:409});
+ await call(`/orders/${exact.id}/status`,{user:admin,method:'PATCH',body:{status:'DELIVERED'}});
+ const next=await call('/orders',{method:'POST',body:cod,key:'cod-after-delivery-'+suffix,status:201});await cancel(next.id);
+ await db.variant.update({where:{id:v.id},data:{price:200001}});
+ const stock=(await db.variant.findUniqueOrThrow({where:{id:v.id}})).stock;
+ await call('/orders',{method:'POST',body:cod,key:'cod-over-'+suffix,status:400});
+ assert.equal((await db.variant.findUniqueOrThrow({where:{id:v.id}})).stock,stock);
+ assert.ok(!(await call('/quote',{method:'POST',body:{items:body.items}})).paymentMethods.includes('COD'));
+ await db.variant.update({where:{id:v.id},data:{price:190000}});
+ await db.storeSettings.update({where:{id:'default'},data:{taxBasisPoints:1800}});
+ await call('/orders',{method:'POST',body:cod,key:'cod-tax-'+suffix,status:400});
+ await db.storeSettings.update({where:{id:'default'},data:{taxBasisPoints:0,shippingFee:10001,freeShippingThreshold:999999}});
+ await call('/orders',{method:'POST',body:cod,key:'cod-shipping-'+suffix,status:400});
+ await db.storeSettings.update({where:{id:'default'},data:{taxBasisPoints:original.taxBasisPoints,shippingFee:original.shippingFee,freeShippingThreshold:original.freeShippingThreshold}});
+ await db.variant.update({where:{id:v.id},data:{price:item.price}});
+ const token=jwt.sign({version:0},process.env.JWT_SECRET,{subject:customer.id,issuer:'boutique-api',audience:'boutique-store'});
+ const responses=await Promise.all([0,1].map(i=>fetch('http://127.0.0.1:4003/api/orders',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,'Idempotency-Key':'cod-race-'+suffix+i},body:JSON.stringify(cod)})));
+ assert.deepEqual(responses.map(r=>r.status).sort(),[201,409]);
+ const winner=await responses.find(r=>r.status===201).json();await cancel(winner.id);
+ console.log('COD limit checks passed: boundary, tax, shipping, stock rollback, duplicate retry, active orders, delivery and concurrency.');
+}

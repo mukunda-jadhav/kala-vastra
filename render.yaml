@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: client-boutique
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci --include=dev && npm run db:generate && npm run typecheck:ui && npm run build
+    startCommand: node prisma/deploy-schema.mjs && node prisma/seed-store.mjs && npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 22.22.0
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: FRONTEND_ORIGIN
+        sync: false
+      - key: CLOUDINARY_URL
+        sync: false
+      - key: SEED_DEMO_CATALOG
+        value: "false"
+      - key: EMAIL_AUTH_ENABLED
+        value: "false"

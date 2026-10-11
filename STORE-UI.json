@@ -1,0 +1,53 @@
+{
+  "_instructions": "Edit this file for each client, then commit and redeploy. Never put passwords or API secrets here. Colors should keep readable contrast. customCss is optional advanced styling.",
+  "brand": {
+    "name": "Your Boutique",
+    "tagline": "The Fashion House",
+    "logoUrl": "",
+    "supportEmail": "hello@example.com",
+    "description": "Clothing for everyday moments and special occasions."
+  },
+  "theme": {
+    "primary": "#672d3d",
+    "primaryDark": "#4e202e",
+    "accentSoft": "#eee1df",
+    "background": "#fdfcf9",
+    "surface": "#ffffff",
+    "text": "#302d2b",
+    "muted": "#68605b",
+    "border": "#e7e1db",
+    "controlBorder": "#a79a91",
+    "bodyFont": "\"DM Sans\", sans-serif",
+    "headingFont": "\"Cormorant Garamond\", Georgia, serif",
+    "fontSize": "16px",
+    "buttonRadius": "8px",
+    "cardRadius": "12px",
+    "contentWidth": "1440px"
+  },
+  "layout": {
+    "heroImageSide": "right",
+    "productColumns": 4,
+    "mobileProductColumns": 2
+  },
+  "home": {
+    "heroButton": "Explore the collection",
+    "announcement": "Thoughtfully chosen. Beautifully worn.",
+    "slides": [
+      {
+        "eyebrow": "THE NEW SEASON EDIT",
+        "title": "A wardrobe, beautifully considered.",
+        "text": "Easy silhouettes. Thoughtful details. Pieces that feel like you.",
+        "image": "/images/8484138.jpg",
+        "link": "/shop"
+      },
+      {
+        "eyebrow": "DRESSED FOR THE MOMENT",
+        "title": "Make room for something special.",
+        "text": "Discover occasion pieces with a little more personality.",
+        "image": "/images/13816066.jpg",
+        "link": "/shop?occasion=Occasion"
+      }
+    ]
+  },
+  "customCss": ""
+}

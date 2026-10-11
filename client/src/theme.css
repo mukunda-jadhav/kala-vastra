@@ -1,0 +1,59 @@
+/* Tokens are populated from /STORE-UI.json. Do not edit for ordinary branding. */
+body {
+  background: var(--paper);
+  color: var(--text);
+  font-family: var(--body-font);
+}
+h1,
+h2,
+h3,
+.wordmark {
+  font-family: var(--serif);
+}
+.button,
+button.button {
+  background: var(--wine);
+  border-color: var(--wine);
+  border-radius: var(--radius-control);
+}
+.button:hover {
+  background: var(--wine-dark);
+}
+.outline,
+input,
+select,
+textarea {
+  border-radius: var(--radius-control);
+}
+.section {
+  max-width: var(--content-width);
+  margin-left: auto;
+  margin-right: auto;
+}
+.product-grid {
+  grid-template-columns: repeat(var(--product-columns), minmax(0, 1fr));
+}
+.product-card img {
+  border-radius: var(--card-radius);
+}
+.wordmark .store-logo {
+  max-height: 56px;
+  max-width: 180px;
+  object-fit: contain;
+}
+html[data-hero-side="left"] .hero-image {
+  order: -1;
+}
+@media (max-width: 1000px) and (min-width: 651px) {
+  .product-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 650px) {
+  .product-grid {
+    grid-template-columns: repeat(var(--mobile-columns), minmax(0, 1fr));
+  }
+  html[data-hero-side="left"] .hero-image {
+    order: initial;
+  }
+}

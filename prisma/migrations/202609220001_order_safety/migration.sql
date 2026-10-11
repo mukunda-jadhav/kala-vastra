@@ -1,0 +1,13 @@
+ALTER TYPE "OrderStatus" ADD VALUE 'RETURNING';
+ALTER TYPE "OrderStatus" ADD VALUE 'RETURNED';
+ALTER TYPE "PaymentStatus" ADD VALUE 'PARTIALLY_REFUNDED';
+ALTER TABLE "Order" ADD COLUMN "amountRefunded" INTEGER NOT NULL DEFAULT 0,
+ ADD COLUMN "paymentCheckedAt" TIMESTAMP(3), ADD COLUMN "returnReason" TEXT,
+ ADD COLUMN "returnRestocked" BOOLEAN NOT NULL DEFAULT false;
+UPDATE "Order" SET "amountRefunded" = "total" WHERE "paymentStatus" = 'REFUNDED';
+ALTER TABLE "StoreSettings" ADD COLUMN "deliveryPostalCodes" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];
+
+ALTER TABLE "Cart" ADD COLUMN "revision" INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE "StoreSettings" ADD COLUMN "deliveryAllIndia" BOOLEAN NOT NULL DEFAULT true,
+ ADD COLUMN "codPostalCodes" TEXT[] NOT NULL DEFAULT ARRAY['431109']::TEXT[];
