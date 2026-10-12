@@ -1,5 +1,5 @@
 export function getToken() { return sessionStorage.getItem('rose-token'); }
-const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const API_BASE = ((import.meta as any).env?.VITE_API_URL || '').replace(/\/$/, '');
 export async function api<T = any>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers); headers.set('Content-Type','application/json');
   const token = getToken(); if (token) headers.set('Authorization',`Bearer ${token}`);
