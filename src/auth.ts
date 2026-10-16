@@ -28,6 +28,16 @@ export const auth = Router();
 auth.get('/me', authenticate, async (req, res) => { res.json(await db.user.findUnique({ where: { id: req.user!.id }, select: { id: true, email: true, name: true, role: true, employee: true, permissions: true, isGuest: true, emailVerifiedAt: true } })); });
 auth.use(rateLimit({ windowMs: 15 * 60 * 1000, limit: 20 }));
 auth.use(emailAuth);
+auth.post('/change-password', authenticate, admin, async (req, res) => {
+  const input = z.object({ currentPassword: z.string().min(1).max(72), newPassword: z.string().min(12).max(72).refine(v => Buffer.byteLength(v, 'utf8') <= 72, 'Use at most 72 UTF-8 bytes') }).strict().parse(req.body);
+  const user = await db.user.findUnique({ where: { id: req.user!.id } });
+  if (!user || !(await bcrypt.compare(input.currentPassword, user.passwordHash))) throw new HttpError(400, 'Current password is incorrect');
+  if (input.currentPassword === input.newPassword) throw new HttpError(400, 'Choose a different new password');
+  const passwordHash = await bcrypt.hash(input.newPassword, 12);
+  const result = await db.user.updateMany({ where: { id: user.id, authVersion: user.authVersion, passwordHash: user.passwordHash, active: true, role: 'ADMIN' }, data: { passwordHash, authVersion: { increment: 1 }, resetTokenHash: null, resetExpiresAt: null } });
+  if (!result.count) throw new HttpError(409, 'Account changed. Sign in again and retry.');
+  res.json({ message: 'Password changed. Sign in again on all devices.' });
+});
 export const tokenFor = (id: string, version = 0, firebaseSession?:string) => jwt.sign({version,...(firebaseSession?{firebaseSession}:{})}, secret(), { subject: id, expiresIn: '12h', algorithm: 'HS256', issuer: 'boutique-api', audience: 'boutique-store' });
 auth.get('/google-config',(_req,res)=>{
  if(!emailEnabled()||!firebaseSelected()||!process.env.FIREBASE_WEB_API_KEY){res.json({enabled:false});return;}

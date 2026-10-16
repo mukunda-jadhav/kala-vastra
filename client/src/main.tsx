@@ -1,4 +1,5 @@
 import "./base.css";
+import { AdminPassword } from './AdminPassword';
 import "./theme.css";
 import './upgrades.css';
 import {LanguageProvider} from './i18n';
@@ -83,7 +84,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="orders/:id" element={<AdminOrderDetail />} />
             <Route path="customers" element={<Customers />} />
             <Route path="coupons" element={<Coupons />} />
-            <Route path="settings" element={<AdminSettings />} />
+            <Route path="settings" element={<><AdminSettings /><AdminPassword /></>} />
           </Route>
         </Routes>
        </LanguageProvider>
