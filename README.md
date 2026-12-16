@@ -1,3 +1,6 @@
+#This is my favorite project I worked on it personally so much and put efforts..........
+
+
 # Client storefront template
 
 **Upgraded edition:** see [UPGRADE-GUIDE.md](UPGRADE-GUIDE.md) for the 22 added feature areas, local demo, integration activation and VPS setup. New admin controls are at `/admin/upgrades`; customer rewards are at `/rewards`.
